@@ -362,3 +362,31 @@ def test_nwls_requires_noise_in_dispatch():
     obs = forward(x, chs, "absorbance")
     with pytest.raises(ValueError):
         recover_concentrations(x, chs, obs, "absorbance", method="nwls")
+
+
+def test_reflectance_space_nwls_beats_absorbance_space_wls_heteroscedastic():
+    # User's intuition: for reflectance with signal-dependent noise, weighting in
+    # REFLECTANCE space (nwls, no inversion) beats weighting in ABSORBANCE space
+    # (wls, which inverts R->A and amplifies/correlates the noise first).
+    from unknown.noise import ProportionalNoise
+
+    x = np.linspace(400, 700, 600)
+    chs = _pair(540, 560)
+    noise = ProportionalNoise(0.05)
+    s = 0.6
+    wls = identifiability_under_noise(x, chs, noise, "reflectance", 600, scattering=s, seed=1, method="wls")
+    nwls = identifiability_under_noise(x, chs, noise, "reflectance", 600, scattering=s, seed=1, method="nwls")
+    assert nwls["rmse"].mean() < 0.7 * wls["rmse"].mean()
+
+
+def test_reflectance_space_nwls_attains_bound_under_heteroscedastic_noise():
+    from unknown.absorption import cramer_rao_bound_noise
+    from unknown.noise import ProportionalNoise
+
+    x = np.linspace(400, 700, 600)
+    chs = _pair(540, 560)
+    noise = ProportionalNoise(0.05)
+    s = 0.6
+    crb = cramer_rao_bound_noise(x, chs, noise, None, "reflectance", 1.0, s).mean()
+    nwls = identifiability_under_noise(x, chs, noise, "reflectance", 800, scattering=s, seed=1, method="nwls")
+    assert 0.9 < crb / nwls["rmse"].mean() < 1.1
