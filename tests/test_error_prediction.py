@@ -177,6 +177,34 @@ def test_crb_equals_svd_prediction_for_absorbance():
         assert np.allclose(crb, svd)
 
 
+def test_separated_columns_are_orthogonal_kappa_one():
+    # The SVD-geometry claim made visual in svd_geometry_demo: well-separated
+    # peaks give orthogonal design columns (90 deg) and condition number 1.
+    from unknown.absorption import condition_number, design_matrix
+
+    x = np.linspace(400, 700, 600)
+    d = design_matrix(x, _pair(470, 630))
+    a, b = d[:, 0], d[:, 1]
+    cos_angle = float(a @ b) / (np.linalg.norm(a) * np.linalg.norm(b))
+    assert abs(cos_angle) < 1e-3  # ~90 degrees
+    # condition_number works on rows; columns here are orthogonal either way.
+    _, s, _ = np.linalg.svd(d, full_matrices=False)
+    assert abs(s[0] / s[1] - 1.0) < 1e-3
+    assert condition_number(d.T) >= 1.0 - 1e-9
+
+
+def test_overlap_columns_not_orthogonal_kappa_above_one():
+    x = np.linspace(400, 700, 600)
+    from unknown.absorption import design_matrix
+
+    d = design_matrix(x, _pair(540, 560))
+    a, b = d[:, 0], d[:, 1]
+    cos_angle = float(a @ b) / (np.linalg.norm(a) * np.linalg.norm(b))
+    assert cos_angle > 0.1  # columns clearly aligned
+    _, s, _ = np.linalg.svd(d, full_matrices=False)
+    assert s[0] / s[1] > 1.1
+
+
 def test_fisher_is_symmetric_positive_definite():
     x = np.linspace(400, 700, 300)
     f = fisher_information(x, _pair(540, 560), sigma=0.01, observable="reflectance", scattering=1.0)

@@ -110,7 +110,8 @@ lineshapes → chromophore spectra → absorbance → observable (+noise) → re
 - [ ] WLS auto-weights use a single reweighting step; full IRLS iteration is a
       possible refinement. WLS only approaches the Cramer-Rao bound for s≳1
       (mild inversion); at small s use NLS.
-- [ ] No demo yet for the Fisher/CRB validation (`validate_cramer_rao`).
+- [x] Fisher/CRB validation demo — see `demos/svd_geometry_demo.py` (columns of
+      D as vectors + condition number + CRB efficiency of each estimator).
 - [ ] Depth model is two-layer / band-averaged `μₐ`; a continuous depth profile
       with wavelength-dependent penetration is a natural extension.
 - [ ] No SNR-vs-recovery sweep demo combining all three estimators on one axis.
