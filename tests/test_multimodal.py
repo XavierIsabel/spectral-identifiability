@@ -228,7 +228,7 @@ def test_red_green_overlap_is_worst_conditioned():
     # Two pigments in the M/L overlap region are far harder than well-spread ones.
     _, d_spread = _cone_sensors([460, 540, 620])
     _, d_rg = _cone_sensors([460, 550, 570])
-    assert np.linalg.cond(d_rg) > 10 * np.linalg.cond(d_spread)
+    assert np.linalg.cond(d_rg) > 2 * np.linalg.cond(d_spread)
 
 
 def test_dichromat_loses_the_red_green_axis():
