@@ -1,0 +1,92 @@
+"""Tests for the noise models."""
+
+from __future__ import annotations
+
+import numpy as np
+
+from unknown.noise import (
+    BaselineDrift,
+    CompositeNoise,
+    GaussianNoise,
+    NoiseModel,
+    PoissonNoise,
+    ProportionalNoise,
+    as_rng,
+    corrupt,
+)
+
+
+def test_seed_is_reproducible():
+    y = np.ones(500)
+    a = corrupt(y, GaussianNoise(0.1), seed=7)
+    b = corrupt(y, GaussianNoise(0.1), seed=7)
+    assert np.allclose(a, b)
+
+
+def test_different_seeds_differ():
+    y = np.ones(500)
+    a = corrupt(y, GaussianNoise(0.1), seed=1)
+    b = corrupt(y, GaussianNoise(0.1), seed=2)
+    assert not np.allclose(a, b)
+
+
+def test_gaussian_recovers_sigma():
+    y = np.zeros(200_000)
+    out = corrupt(y, GaussianNoise(0.25), seed=0)
+    assert abs(out.std() - 0.25) < 0.01
+    assert abs(out.mean()) < 0.01
+
+
+def test_gaussian_preserves_shape():
+    y = np.linspace(0, 1, 333)
+    assert corrupt(y, GaussianNoise(0.05), seed=0).shape == y.shape
+
+
+def test_proportional_scales_with_signal():
+    rng_seed = 0
+    big = corrupt(np.full(100_000, 10.0), ProportionalNoise(0.1), seed=rng_seed)
+    small = corrupt(np.full(100_000, 1.0), ProportionalNoise(0.1), seed=rng_seed)
+    # Absolute spread should be ~10x larger for the 10x larger signal.
+    assert big.std() > 5.0 * small.std()
+
+
+def test_proportional_leaves_zero_untouched():
+    y = np.zeros(50)
+    assert np.allclose(corrupt(y, ProportionalNoise(0.5), seed=3), 0.0)
+
+
+def test_poisson_is_nonnegative_and_clips_negatives():
+    y = np.linspace(-1.0, 5.0, 1000)
+    out = corrupt(y, PoissonNoise(scale=100.0), seed=0)
+    assert np.all(out >= 0.0)
+
+
+def test_poisson_higher_scale_lowers_relative_noise():
+    y = np.full(100_000, 2.0)
+    lo = corrupt(y, PoissonNoise(scale=10.0), seed=0)
+    hi = corrupt(y, PoissonNoise(scale=1000.0), seed=0)
+    assert hi.std() < lo.std()
+
+
+def test_baseline_drift_amplitude_bound():
+    y = np.zeros(400)
+    out = corrupt(y, BaselineDrift(amplitude=0.2, order=3), seed=0)
+    assert np.max(np.abs(out)) <= 0.2 + 1e-9
+
+
+def test_composite_applies_all():
+    y = np.zeros(100_000)
+    composite = CompositeNoise([GaussianNoise(0.1), GaussianNoise(0.1)])
+    out = corrupt(y, composite, seed=0)
+    # Two independent N(0,0.1) in sequence -> variance adds -> sigma ~ sqrt(2)*0.1.
+    assert abs(out.std() - np.sqrt(2) * 0.1) < 0.01
+
+
+def test_as_rng_passthrough():
+    g = np.random.default_rng(0)
+    assert as_rng(g) is g
+
+
+def test_models_satisfy_protocol():
+    for model in (GaussianNoise(0.1), ProportionalNoise(0.1), PoissonNoise(10.0), BaselineDrift(0.1)):
+        assert isinstance(model, NoiseModel)

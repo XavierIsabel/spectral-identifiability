@@ -1,0 +1,604 @@
+"""Multi-chromophore absorption and its conversion to reflectance.
+
+Each chromophore carries a *concentration* and a *molar absorptivity* spectrum
+built from the line shapes in :mod:`unknown.lineshapes`. Total absorbance is the
+concentration-weighted sum of those spectra (Beer-Lambert)::
+
+    A(x) = sum_i  c_i * pathlength * eps_i(x)
+
+Absorbance is then mapped to diffuse **reflectance** via the Kubelka-Munk
+remission function -- a *nonlinear* transform. Because the map is nonlinear, the
+sensitivity of the observable to each concentration is reweighted across the
+grid, which can change how *identifiable* the individual concentrations are.
+
+That is the question this module is built to probe: does reflectance help tell
+two chromophore concentrations apart when their absorption peaks **overlap**, as
+opposed to when they are well **separated**? Identifiability is measured by
+reusing :func:`unknown.identifiability.spectral_similarity` on the per-
+concentration sensitivity columns -- a cosine near 1 means the two species are
+confounded (hard to fit independently).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+import numpy as np
+from numpy.typing import ArrayLike, NDArray
+from scipy.optimize import least_squares
+
+from unknown.identifiability import Similarity, spectral_similarity
+from unknown.lineshapes import add_peak
+
+__all__ = [
+    "Chromophore",
+    "total_absorbance",
+    "component_absorbances",
+    "transmittance",
+    "reflectance",
+    "sensitivity_columns",
+    "pair_identifiability",
+    "condition_number",
+    "design_matrix",
+    "forward",
+    "absorbance_from_reflectance",
+    "absorbance_from_transmittance",
+    "recover_concentrations_wls",
+    "recover_concentrations_nls",
+    "predicted_parameter_std",
+    "validate_error_prediction",
+    "recover_concentrations",
+    "identifiability_under_noise",
+]
+
+
+@dataclass
+class Chromophore:
+    """An absorbing species: a concentration plus a peak-built spectrum.
+
+    ``peaks`` is a list of keyword dicts passed straight to
+    :func:`unknown.lineshapes.add_peak`, e.g.::
+
+        Chromophore(
+            name="oxy",
+            concentration=0.7,
+            peaks=[{"center": 540, "shape": "gaussian", "fwhm": 25, "amplitude": 1.0},
+                   {"center": 576, "shape": "gaussian", "fwhm": 25, "amplitude": 0.9}],
+        )
+
+    The ``amplitude`` of each peak is read as the molar absorptivity (extinction)
+    contribution at the peak center; ``concentration`` and ``pathlength`` then
+    scale the absorptivity into absorbance.
+    """
+
+    name: str
+    concentration: float
+    peaks: list[dict[str, Any]] = field(default_factory=list)
+
+    def molar_absorptivity(self, x: ArrayLike) -> NDArray[np.float64]:
+        """Concentration-independent absorptivity spectrum eps(x) (sum of peaks)."""
+        x = np.asarray(x, dtype=np.float64)
+        eps = np.zeros_like(x)
+        for peak in self.peaks:
+            spec = dict(peak)
+            center = spec.pop("center")
+            eps = add_peak(eps, x, center, **spec)
+        return eps
+
+    def absorbance(self, x: ArrayLike, pathlength: float = 1.0) -> NDArray[np.float64]:
+        """Beer-Lambert absorbance contribution of this chromophore alone."""
+        return self.concentration * pathlength * self.molar_absorptivity(x)
+
+
+def total_absorbance(
+    x: ArrayLike,
+    chromophores: list[Chromophore],
+    pathlength: float = 1.0,
+) -> NDArray[np.float64]:
+    """Total Beer-Lambert absorbance summed over all chromophores."""
+    x = np.asarray(x, dtype=np.float64)
+    a = np.zeros_like(x)
+    for chromophore in chromophores:
+        a += chromophore.absorbance(x, pathlength)
+    return a
+
+
+def component_absorbances(
+    x: ArrayLike,
+    chromophores: list[Chromophore],
+    pathlength: float = 1.0,
+) -> NDArray[np.float64]:
+    """Per-chromophore absorbance stacked as rows ``(n_chromophores, n_x)``."""
+    return np.stack([c.absorbance(x, pathlength) for c in chromophores])
+
+
+def transmittance(absorbance: ArrayLike) -> NDArray[np.float64]:
+    """Beer-Lambert transmittance ``T = 10 ** (-A)`` in ``[0, 1]``."""
+    return np.power(10.0, -np.asarray(absorbance, dtype=np.float64))
+
+
+def reflectance(absorbance: ArrayLike, scattering: float = 1.0) -> NDArray[np.float64]:
+    """Diffuse reflectance from absorbance via inverse Kubelka-Munk.
+
+    For an optically thick (semi-infinite) diffuse scatterer the Kubelka-Munk
+    remission function is ``F(R) = (1 - R) ** 2 / (2 R) = k / s``, with ``k`` the
+    absorption coefficient and ``s`` the scattering coefficient. Taking ``k``
+    proportional to the absorbance and ``s = scattering`` constant inverts to::
+
+        R = 1 + (k/s) - sqrt((k/s) ** 2 + 2 (k/s))
+
+    ``R`` is 1 where there is no absorption and decreases monotonically toward 0
+    as absorbance grows. The map is nonlinear -- that nonlinearity is exactly
+    what can make reflectance behave differently from absorbance for
+    identifiability.
+
+    Parameters
+    ----------
+    absorbance : array_like
+        Absorbance spectrum (proportional to the absorption coefficient ``k``).
+    scattering : float
+        Scattering coefficient ``s`` (> 0). Larger values flatten the
+        nonlinearity (reflectance becomes a more linear function of absorbance).
+    """
+    if scattering <= 0:
+        raise ValueError("scattering must be positive")
+    ks = np.asarray(absorbance, dtype=np.float64) / scattering
+    return 1.0 + ks - np.sqrt(ks**2 + 2.0 * ks)
+
+
+def _d_reflectance_d_absorbance(
+    absorbance: NDArray[np.float64], scattering: float
+) -> NDArray[np.float64]:
+    """Derivative ``dR/dA`` of the inverse Kubelka-Munk reflectance.
+
+    With ``u = A / s``: ``dR/dA = (1/s) * (1 - (u + 1) / sqrt(u ** 2 + 2u))``.
+    The slope diverges as ``u -> 0``; that point is guarded and returned as 0.
+    """
+    u = np.asarray(absorbance, dtype=np.float64) / scattering
+    root = np.sqrt(u**2 + 2.0 * u)
+    safe = np.where(root > 0.0, root, np.nan)
+    deriv = (1.0 / scattering) * (1.0 - (u + 1.0) / safe)
+    return np.nan_to_num(deriv, nan=0.0)
+
+
+def sensitivity_columns(
+    x: ArrayLike,
+    chromophores: list[Chromophore],
+    observable: str = "absorbance",
+    pathlength: float = 1.0,
+    scattering: float = 1.0,
+) -> NDArray[np.float64]:
+    """Jacobian of an observable w.r.t. each concentration, as stacked rows.
+
+    Row ``i`` is ``d(observable) / d(c_i)`` sampled over ``x``. For absorbance
+    this is just ``pathlength * eps_i`` and is independent of the
+    concentrations. For reflectance and transmittance it is the chain rule
+    ``(d obs / dA) * (pathlength * eps_i)``, so the nonlinear factor reweights
+    every column by position on the grid -- which is what can change
+    identifiability between observables.
+
+    Parameters
+    ----------
+    observable : {"absorbance", "reflectance", "transmittance"}
+
+    Returns
+    -------
+    NDArray[np.float64]
+        Array of shape ``(n_chromophores, n_x)``.
+    """
+    x = np.asarray(x, dtype=np.float64)
+    eps = np.stack([pathlength * c.molar_absorptivity(x) for c in chromophores])
+    if observable == "absorbance":
+        return eps
+
+    a = total_absorbance(x, chromophores, pathlength)
+    if observable == "reflectance":
+        factor = _d_reflectance_d_absorbance(a, scattering)
+    elif observable == "transmittance":
+        factor = -np.log(10.0) * np.power(10.0, -a)
+    else:
+        raise ValueError(f"unknown observable: {observable!r}")
+    return factor * eps
+
+
+def condition_number(columns: NDArray[np.float64]) -> float:
+    """Condition number of the sensitivity Gram matrix ``columns @ columns.T``.
+
+    Large values flag a near-degenerate fitting problem: small changes in the
+    observable map to large, poorly determined changes in concentration.
+    """
+    gram = columns @ columns.T
+    return float(np.linalg.cond(gram))
+
+
+def pair_identifiability(
+    x: ArrayLike,
+    chromophores: list[Chromophore],
+    observable: str = "absorbance",
+    pathlength: float = 1.0,
+    scattering: float = 1.0,
+) -> tuple[Similarity, float]:
+    """Identifiability of a *two*-chromophore mixture under one observable.
+
+    Builds the two per-concentration sensitivity columns and compares them with
+    :func:`unknown.identifiability.spectral_similarity`. The columns are reduced
+    to magnitude first (reflectance/transmittance sensitivities are signed),
+    which leaves the cosine/overlap measures unchanged while satisfying that
+    function's positivity requirement.
+
+    Returns
+    -------
+    (Similarity, float)
+        The similarity bundle (``.cosine`` near 1 == confounded == poorly
+        identifiable) and the Gram condition number for the same columns.
+    """
+    if len(chromophores) != 2:
+        raise ValueError("pair_identifiability expects exactly two chromophores")
+    columns = sensitivity_columns(
+        x, chromophores, observable, pathlength, scattering
+    )
+    sim = spectral_similarity(np.abs(columns[0]), np.abs(columns[1]), x)
+    return sim, condition_number(columns)
+
+
+# --------------------------------------------------------------------------- #
+# Forward modelling and concentration recovery (for noise experiments)        #
+# --------------------------------------------------------------------------- #
+
+
+def design_matrix(
+    x: ArrayLike,
+    chromophores: list[Chromophore],
+    pathlength: float = 1.0,
+) -> NDArray[np.float64]:
+    """Linear-unmixing design matrix ``D`` with columns ``pathlength * eps_i``.
+
+    Shape ``(n_x, n_chromophores)``. Absorbance is ``D @ concentrations``, so
+    least-squares against ``D`` recovers concentrations from an absorbance
+    spectrum.
+    """
+    x = np.asarray(x, dtype=np.float64)
+    return np.stack(
+        [pathlength * c.molar_absorptivity(x) for c in chromophores], axis=1
+    )
+
+
+def forward(
+    x: ArrayLike,
+    chromophores: list[Chromophore],
+    observable: str = "absorbance",
+    pathlength: float = 1.0,
+    scattering: float = 1.0,
+) -> NDArray[np.float64]:
+    """Clean (noise-free) observable produced by the mixture's true concentrations."""
+    a = total_absorbance(x, chromophores, pathlength)
+    if observable == "absorbance":
+        return a
+    if observable == "reflectance":
+        return reflectance(a, scattering)
+    if observable == "transmittance":
+        return transmittance(a)
+    raise ValueError(f"unknown observable: {observable!r}")
+
+
+def absorbance_from_reflectance(
+    r: ArrayLike, scattering: float = 1.0
+) -> NDArray[np.float64]:
+    """Invert Kubelka-Munk: recover absorbance from reflectance, ``A = s * F(R)``.
+
+    ``F(R) = (1 - R) ** 2 / (2 R)`` is the Kubelka-Munk remission function. This
+    is the inverse of :func:`reflectance`. It *amplifies* noise as ``R -> 0``
+    (deep absorption), which is the key reason measuring in reflectance space can
+    hurt concentration recovery even when its sensitivity geometry looks better.
+    """
+    r = np.clip(np.asarray(r, dtype=np.float64), 1e-6, 1.0)
+    return scattering * (1.0 - r) ** 2 / (2.0 * r)
+
+
+def absorbance_from_transmittance(t: ArrayLike) -> NDArray[np.float64]:
+    """Invert Beer-Lambert transmittance: ``A = -log10(T)``."""
+    t = np.clip(np.asarray(t, dtype=np.float64), 1e-12, None)
+    return -np.log10(t)
+
+
+def recover_concentrations(
+    x: ArrayLike,
+    chromophores: list[Chromophore],
+    observed: ArrayLike,
+    observable: str = "absorbance",
+    pathlength: float = 1.0,
+    scattering: float = 1.0,
+    method: str = "linear",
+) -> NDArray[np.float64]:
+    """Least-squares estimate of concentrations from a (possibly noisy) observable.
+
+    The chromophores supply only their *shapes* (molar absorptivities); their
+    stored concentrations are ignored.
+
+    Two estimators (``method``):
+
+    * ``"linear"`` (default) -- map the observable *back* to absorbance
+      (identity / inverse-KM / inverse-Beer-Lambert) and linearly unmix against
+      the design matrix. Fast, but for reflectance the back-mapping amplifies
+      noise as ``R -> 0`` (see :func:`absorbance_from_reflectance`).
+    * ``"wls"`` -- weighted linear least squares with inverse-variance weights
+      (see :func:`recover_concentrations_wls`). Still a closed-form linear
+      solve, but downweights the noise-amplified points, recovering most of what
+      ``"nls"`` gets for reflectance.
+    * ``"nls"`` -- nonlinear least squares *in the measurement space*: forward-
+      model the observable from trial concentrations and fit
+      ``observed``. Noise is never inverted, so for reflectance this is the
+      statistically correct estimator and avoids the inversion blow-up.
+
+    For ``"absorbance"`` the two methods coincide (the forward map is linear).
+    """
+    if method == "linear":
+        return _recover_linear(
+            x, chromophores, observed, observable, pathlength, scattering
+        )
+    if method == "wls":
+        return recover_concentrations_wls(
+            x, chromophores, observed, observable, "auto", pathlength, scattering
+        )
+    if method == "nls":
+        return recover_concentrations_nls(
+            x, chromophores, observed, observable, pathlength, scattering
+        )
+    raise ValueError(f"unknown method: {method!r}")
+
+
+def _recover_linear(
+    x: ArrayLike,
+    chromophores: list[Chromophore],
+    observed: ArrayLike,
+    observable: str,
+    pathlength: float,
+    scattering: float,
+) -> NDArray[np.float64]:
+    d = design_matrix(x, chromophores, pathlength)
+    if observable == "absorbance":
+        a = np.asarray(observed, dtype=np.float64)
+    elif observable == "reflectance":
+        a = absorbance_from_reflectance(observed, scattering)
+    elif observable == "transmittance":
+        a = absorbance_from_transmittance(observed)
+    else:
+        raise ValueError(f"unknown observable: {observable!r}")
+    concentrations, *_ = np.linalg.lstsq(d, a, rcond=None)
+    return concentrations
+
+
+def recover_concentrations_wls(
+    x: ArrayLike,
+    chromophores: list[Chromophore],
+    observed: ArrayLike,
+    observable: str = "absorbance",
+    weights: ArrayLike | str = "auto",
+    pathlength: float = 1.0,
+    scattering: float = 1.0,
+) -> NDArray[np.float64]:
+    """Weighted linear least-squares recovery (inverse-variance unmixing).
+
+    Solves the weighted normal equations ``(D^T W D) c = D^T W a`` with ``W`` a
+    diagonal of per-point weights. The optimal (minimum-variance / maximum-
+    likelihood for Gaussian noise) choice is the **inverse variance** of each
+    point's absorbance-space residual, ``w_k = 1 / var(a_k)``.
+
+    This is the right fix for the reflectance inversion. Mapping ``R -> A`` with
+    Kubelka-Munk turns uniform measurement noise into *heteroscedastic*
+    absorbance noise: ``var(a_k) = (dA/dR)^2 * sigma_R^2``, which explodes as
+    ``R -> 0``. Plain (unweighted) least squares trusts those blown-up points
+    equally and is wrecked by them; inverse-variance weighting downweights them
+    by ``w_k ∝ (dR/dA)^2``, recovering most of what nonlinear least squares gets
+    -- while staying a closed-form linear solve.
+
+    Parameters
+    ----------
+    weights : array_like or "auto"
+        Per-point weights in absorbance space. ``"auto"`` uses uniform weights
+        for absorbance/transmittance and the propagated ``(dR/dA)^2`` for
+        reflectance (the inverse-variance weights, up to the unknown overall
+        ``sigma_R`` scale, which cancels in the solution).
+    """
+    x = np.asarray(x, dtype=np.float64)
+    d = design_matrix(x, chromophores, pathlength)
+    if observable == "absorbance":
+        a = np.asarray(observed, dtype=np.float64)
+    elif observable == "reflectance":
+        a = absorbance_from_reflectance(observed, scattering)
+    elif observable == "transmittance":
+        a = absorbance_from_transmittance(observed)
+    else:
+        raise ValueError(f"unknown observable: {observable!r}")
+
+    if isinstance(weights, str):
+        if weights != "auto":
+            raise ValueError(f"unknown weights spec: {weights!r}")
+        if observable == "reflectance":
+            # Inverse-variance weight ∝ (dR/dA)^2. The derivative must be
+            # evaluated at a *noise-decoupled* absorbance, NOT at the per-trial
+            # inverted ``a``: weights correlated with the noise realization bias
+            # the estimate (errors-in-variables). So take one reweighting step --
+            # an unweighted fit gives a clean predicted spectrum, and the weights
+            # come from that.
+            c0, *_ = np.linalg.lstsq(d, a, rcond=None)
+            clean_a = d @ c0
+            w = _d_reflectance_d_absorbance(clean_a, scattering) ** 2
+        else:
+            w = np.ones_like(a)
+    else:
+        w = np.asarray(weights, dtype=np.float64)
+
+    dtw = d.T * w  # (n_params, n_x)
+    concentrations = np.linalg.solve(dtw @ d, dtw @ a)
+    return concentrations
+
+
+def recover_concentrations_nls(
+    x: ArrayLike,
+    chromophores: list[Chromophore],
+    observed: ArrayLike,
+    observable: str = "absorbance",
+    pathlength: float = 1.0,
+    scattering: float = 1.0,
+    x0: ArrayLike | None = None,
+) -> NDArray[np.float64]:
+    """Nonlinear least-squares recovery: fit the observable directly, no inversion.
+
+    Minimizes ``|| forward(c) - observed ||^2`` over concentrations ``c`` with
+    :func:`scipy.optimize.least_squares`. Because the residual is formed in the
+    measurement space, additive measurement noise stays additive and well-behaved
+    -- there is no ``1/R`` inversion to amplify it. The linear estimate is used as
+    the starting guess unless ``x0`` is given.
+    """
+    x = np.asarray(x, dtype=np.float64)
+    observed = np.asarray(observed, dtype=np.float64)
+    d = design_matrix(x, chromophores, pathlength)
+
+    def model(c: NDArray[np.float64]) -> NDArray[np.float64]:
+        a = d @ c
+        if observable == "absorbance":
+            return a
+        if observable == "reflectance":
+            return reflectance(a, scattering)
+        if observable == "transmittance":
+            return transmittance(a)
+        raise ValueError(f"unknown observable: {observable!r}")
+
+    if x0 is None:
+        x0 = _recover_linear(
+            x, chromophores, observed, observable, pathlength, scattering
+        )
+    x0 = np.asarray(x0, dtype=np.float64)
+
+    result = least_squares(lambda c: model(c) - observed, x0, method="lm")
+    return result.x
+
+
+def predicted_parameter_std(
+    x: ArrayLike,
+    chromophores: list[Chromophore],
+    sigma: float,
+    pathlength: float = 1.0,
+) -> NDArray[np.float64]:
+    """SVD-predicted standard deviation of each recovered concentration.
+
+    Linear least-squares theory: for ``A = D @ c`` with i.i.d. Gaussian noise of
+    std ``sigma`` in *absorbance* space, the estimate covariance is
+    ``sigma**2 * (D^T D)^-1``. Via the SVD ``D = U S V^T`` this is
+    ``sigma**2 * V S^-2 V^T``, so the predicted std of concentration ``i`` is
+
+        sigma * sqrt( sum_j  V[i, j]**2 / s_j**2 ).
+
+    This is the theoretical curve to compare the empirical Monte-Carlo RMSE
+    against (see :func:`validate_error_prediction`). It is exact for the
+    ``"absorbance"`` observable; for reflectance/transmittance the nonlinearity
+    makes it only a local (small-noise) approximation.
+    """
+    d = design_matrix(x, chromophores, pathlength)
+    _, s, vt = np.linalg.svd(d, full_matrices=False)
+    cov_diag = np.sum((vt.T / s**2) * vt.T, axis=1)  # diag(V S^-2 V^T)
+    return sigma * np.sqrt(cov_diag)
+
+
+def validate_error_prediction(
+    x: ArrayLike,
+    chromophores: list[Chromophore],
+    sigma: float,
+    n_trials: int = 2000,
+    pathlength: float = 1.0,
+    seed: int | None = 0,
+) -> dict:
+    """Check SVD-predicted concentration error against empirical Monte-Carlo RMSE.
+
+    Adds i.i.d. Gaussian noise of std ``sigma`` to the *absorbance* observable,
+    recovers concentrations linearly ``n_trials`` times, and compares the
+    empirical std/RMSE to :func:`predicted_parameter_std`. Also reports the
+    design-matrix condition number ``kappa = s_max / s_min`` and the
+    *error-amplification factor* ``empirical_rmse / sigma`` -- which is ~1 for a
+    well-conditioned (kappa ~ 1) separated-peak problem and grows with kappa.
+
+    Returns a dict with ``predicted_std``, ``empirical_std``, ``empirical_rmse``,
+    their ``ratio`` (empirical / predicted, should be ~1), ``condition_number``,
+    and ``amplification`` (= empirical_rmse / sigma).
+    """
+    from unknown.noise import GaussianNoise
+
+    rep = identifiability_under_noise(
+        x,
+        chromophores,
+        GaussianNoise(sigma),
+        observable="absorbance",
+        n_trials=n_trials,
+        pathlength=pathlength,
+        seed=seed,
+    )
+    predicted = predicted_parameter_std(x, chromophores, sigma, pathlength)
+    empirical_rmse = rep["rmse"]
+    d = design_matrix(x, chromophores, pathlength)
+    _, s, _ = np.linalg.svd(d, full_matrices=False)
+    return {
+        "sigma": sigma,
+        "predicted_std": predicted,
+        "empirical_std": rep["std"],
+        "empirical_rmse": empirical_rmse,
+        "ratio": empirical_rmse / predicted,
+        "condition_number": float(s.max() / s.min()),
+        "amplification": empirical_rmse / sigma,
+    }
+
+
+def identifiability_under_noise(
+    x: ArrayLike,
+    chromophores: list[Chromophore],
+    noise,
+    observable: str = "absorbance",
+    n_trials: int = 200,
+    pathlength: float = 1.0,
+    scattering: float = 1.0,
+    seed: int | None = 0,
+    method: str = "linear",
+) -> dict:
+    """Monte-Carlo: how badly does measurement noise corrupt recovered concentrations?
+
+    Builds the clean observable from the chromophores' true concentrations,
+    adds noise (``noise.apply(y, rng)`` -- any :class:`unknown.noise.NoiseModel`)
+    in the *measurement* space, recovers the concentrations by
+    :func:`recover_concentrations` (``method`` ``"linear"`` or ``"nls"``), and
+    repeats ``n_trials`` times.
+
+    Returns a dict with the per-component ``bias``, ``std`` and ``rmse`` of the
+    recovered concentrations, plus the empirical correlation matrix ``corr`` of
+    the estimates. For two confounded chromophores the off-diagonal of ``corr``
+    is strongly **negative** -- noise pushes the fit to trade one concentration
+    for the other -- which is the operational fingerprint of poor identifiability.
+    """
+    rng = np.random.default_rng(seed)
+    true = np.array([c.concentration for c in chromophores], dtype=np.float64)
+    clean = forward(x, chromophores, observable, pathlength, scattering)
+
+    estimates = np.empty((n_trials, len(chromophores)), dtype=np.float64)
+    for k in range(n_trials):
+        noisy = noise.apply(clean, rng)
+        estimates[k] = recover_concentrations(
+            x, chromophores, noisy, observable, pathlength, scattering, method
+        )
+
+    bias = estimates.mean(axis=0) - true
+    std = estimates.std(axis=0, ddof=1)
+    rmse = np.sqrt(np.mean((estimates - true) ** 2, axis=0))
+    corr = (
+        np.corrcoef(estimates, rowvar=False)
+        if len(chromophores) > 1
+        else np.ones((1, 1))
+    )
+    return {
+        "observable": observable,
+        "true": true,
+        "estimates": estimates,
+        "bias": bias,
+        "std": std,
+        "rmse": rmse,
+        "corr": np.atleast_2d(corr),
+    }

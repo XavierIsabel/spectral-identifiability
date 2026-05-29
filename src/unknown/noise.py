@@ -1,0 +1,174 @@
+"""Pluggable noise models for spectra.
+
+A *noise model* is any object with an ``apply(y, rng) -> ndarray`` method: it
+takes a clean spectrum ``y`` and a NumPy random ``Generator`` and returns a
+corrupted copy of the same shape. That tiny contract (the :class:`NoiseModel`
+protocol) lets you drop noise onto *anything* on a grid -- a raw line shape, a
+molar absorptivity, a total absorbance, or a reflectance curve -- and swap one
+noise mechanism for another without touching the rest of the pipeline::
+
+    from unknown.lineshapes import gaussian
+    from unknown.noise import GaussianNoise, corrupt
+
+    y = gaussian(x, 550, 25, amplitude=1.0)
+    noisy = corrupt(y, GaussianNoise(sigma=0.02), seed=0)
+
+Models compose with :class:`CompositeNoise` (e.g. shot noise *and* a baseline
+drift). Passing a ``seed`` makes any run reproducible.
+
+The point of having several mechanisms is that they degrade *identifiability*
+differently: additive white noise hits every wavelength equally, proportional
+noise scales with the signal (worst at the peaks), shot noise is heaviest where
+the signal is large, and a baseline drift is a low-frequency systematic that a
+linear unmixer can mistake for a broad component.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Protocol, runtime_checkable
+
+import numpy as np
+from numpy.typing import ArrayLike, NDArray
+
+__all__ = [
+    "NoiseModel",
+    "GaussianNoise",
+    "ProportionalNoise",
+    "PoissonNoise",
+    "BaselineDrift",
+    "CompositeNoise",
+    "as_rng",
+    "corrupt",
+]
+
+
+@runtime_checkable
+class NoiseModel(Protocol):
+    """Anything that can corrupt a spectrum given a random generator."""
+
+    def apply(
+        self, y: NDArray[np.float64], rng: np.random.Generator
+    ) -> NDArray[np.float64]:
+        """Return a noisy copy of ``y`` (same shape)."""
+        ...
+
+
+@dataclass
+class GaussianNoise:
+    """Additive white Gaussian noise: ``y -> y + N(0, sigma)``.
+
+    Detector / read noise: independent at every grid point, signal-independent.
+    """
+
+    sigma: float
+
+    def apply(
+        self, y: NDArray[np.float64], rng: np.random.Generator
+    ) -> NDArray[np.float64]:
+        y = np.asarray(y, dtype=np.float64)
+        return y + rng.normal(0.0, self.sigma, size=y.shape)
+
+
+@dataclass
+class ProportionalNoise:
+    """Multiplicative noise: ``y -> y * (1 + N(0, rel))``.
+
+    Signal-dependent: the absolute spread grows with the signal, so it is worst
+    at the peaks and vanishes on a zero baseline (gain / source fluctuation).
+    """
+
+    rel: float
+
+    def apply(
+        self, y: NDArray[np.float64], rng: np.random.Generator
+    ) -> NDArray[np.float64]:
+        y = np.asarray(y, dtype=np.float64)
+        return y * (1.0 + rng.normal(0.0, self.rel, size=y.shape))
+
+
+@dataclass
+class PoissonNoise:
+    """Shot noise. ``y`` is read as photon counts via ``counts = y * scale``.
+
+    The counts are Poisson-sampled and rescaled back. Larger ``scale`` means
+    more photons -> higher SNR (relative noise ~ ``1 / sqrt(y * scale)``).
+    Negative inputs are clipped to zero before sampling.
+    """
+
+    scale: float
+
+    def apply(
+        self, y: NDArray[np.float64], rng: np.random.Generator
+    ) -> NDArray[np.float64]:
+        y = np.asarray(y, dtype=np.float64)
+        lam = np.clip(y * self.scale, 0.0, None)
+        return rng.poisson(lam).astype(np.float64) / self.scale
+
+
+@dataclass
+class BaselineDrift:
+    """Smooth low-order polynomial baseline added to the spectrum.
+
+    A *systematic* (correlated) error rather than point-wise noise. A random
+    polynomial of degree ``order`` is drawn, rescaled so its largest excursion
+    equals ``amplitude``, and added. A linear unmixer can confuse this slow ramp
+    for a real broad component, which is exactly how it harms identifiability.
+    """
+
+    amplitude: float
+    order: int = 2
+
+    def apply(
+        self, y: NDArray[np.float64], rng: np.random.Generator
+    ) -> NDArray[np.float64]:
+        y = np.asarray(y, dtype=np.float64)
+        n = y.shape[-1]
+        t = np.linspace(-1.0, 1.0, n)
+        coeffs = rng.normal(0.0, 1.0, size=self.order + 1)
+        base = np.polyval(coeffs, t)
+        peak = float(np.max(np.abs(base)))
+        if peak > 0.0:
+            base = base / peak
+        return y + self.amplitude * base
+
+
+@dataclass
+class CompositeNoise:
+    """Apply several noise models in sequence (e.g. shot noise then drift)."""
+
+    models: list[NoiseModel] = field(default_factory=list)
+
+    def apply(
+        self, y: NDArray[np.float64], rng: np.random.Generator
+    ) -> NDArray[np.float64]:
+        out = np.asarray(y, dtype=np.float64)
+        for model in self.models:
+            out = model.apply(out, rng)
+        return out
+
+
+def as_rng(seed_or_rng: int | np.random.Generator | None = None) -> np.random.Generator:
+    """Coerce a seed (or an existing Generator, or None) into a Generator."""
+    if isinstance(seed_or_rng, np.random.Generator):
+        return seed_or_rng
+    return np.random.default_rng(seed_or_rng)
+
+
+def corrupt(
+    y: ArrayLike,
+    model: NoiseModel,
+    seed: int | np.random.Generator | None = None,
+) -> NDArray[np.float64]:
+    """Apply a noise model to a spectrum once. Convenience wrapper.
+
+    Parameters
+    ----------
+    y : array_like
+        Clean spectrum.
+    model : NoiseModel
+        Any object implementing ``apply(y, rng)``.
+    seed : int | Generator | None
+        Seed for reproducibility, or an existing Generator to draw from.
+    """
+    return model.apply(np.asarray(y, dtype=np.float64), as_rng(seed))

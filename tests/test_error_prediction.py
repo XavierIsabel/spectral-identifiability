@@ -1,0 +1,152 @@
+"""Tests for SVD error prediction and nonlinear least-squares recovery."""
+
+from __future__ import annotations
+
+import numpy as np
+
+from unknown.absorption import (
+    Chromophore,
+    forward,
+    identifiability_under_noise,
+    predicted_parameter_std,
+    recover_concentrations,
+    recover_concentrations_nls,
+    recover_concentrations_wls,
+    validate_error_prediction,
+)
+from unknown.noise import GaussianNoise
+
+
+def _pair(center_a, center_b, ca=1.0, cb=1.0):
+    return [
+        Chromophore("A", ca, [{"center": center_a, "shape": "gaussian", "fwhm": 25.0, "amplitude": 1.0}]),
+        Chromophore("B", cb, [{"center": center_b, "shape": "gaussian", "fwhm": 25.0, "amplitude": 1.0}]),
+    ]
+
+
+# ---- nonlinear least squares ------------------------------------------------
+
+
+def test_nls_noise_free_recovery_absorbance():
+    x = np.linspace(400, 700, 400)
+    chs = _pair(540, 560, ca=0.7, cb=1.3)
+    obs = forward(x, chs, "absorbance")
+    rec = recover_concentrations_nls(x, chs, obs, "absorbance")
+    assert np.allclose(rec, [0.7, 1.3], atol=1e-5)
+
+
+def test_nls_noise_free_recovery_reflectance():
+    x = np.linspace(400, 700, 400)
+    chs = _pair(470, 630, ca=0.4, cb=0.9)
+    obs = forward(x, chs, "reflectance", scattering=1.5)
+    rec = recover_concentrations_nls(x, chs, obs, "reflectance", scattering=1.5)
+    assert np.allclose(rec, [0.4, 0.9], atol=1e-4)
+
+
+def test_linear_and_nls_agree_for_absorbance():
+    # Absorbance forward map is linear, so both estimators must coincide.
+    x = np.linspace(400, 700, 400)
+    chs = _pair(540, 560, ca=0.6, cb=1.1)
+    obs = forward(x, chs, "absorbance")
+    lin = recover_concentrations(x, chs, obs, "absorbance", method="linear")
+    nls = recover_concentrations(x, chs, obs, "absorbance", method="nls")
+    assert np.allclose(lin, nls, atol=1e-6)
+
+
+def test_nls_beats_linear_on_noisy_reflectance():
+    # In reflectance space, fitting forward (nls) should not invert/amplify noise,
+    # so its recovery RMSE should be no worse (typically better) than linear.
+    x = np.linspace(400, 700, 400)
+    chs = _pair(540, 560)
+    from unknown.absorption import identifiability_under_noise
+
+    noise = GaussianNoise(0.01)
+    lin = identifiability_under_noise(x, chs, noise, "reflectance", 200, scattering=0.6, seed=0, method="linear")
+    nls = identifiability_under_noise(x, chs, noise, "reflectance", 200, scattering=0.6, seed=0, method="nls")
+    assert nls["rmse"].mean() <= lin["rmse"].mean() * 1.05
+
+
+def test_wls_noise_free_recovery_reflectance():
+    x = np.linspace(400, 700, 400)
+    chs = _pair(470, 630, ca=0.4, cb=0.9)
+    obs = forward(x, chs, "reflectance", scattering=1.5)
+    rec = recover_concentrations_wls(x, chs, obs, "reflectance", scattering=1.5)
+    assert np.allclose(rec, [0.4, 0.9], atol=1e-4)
+
+
+def test_wls_equals_ols_for_absorbance():
+    # Uniform-variance absorbance -> auto weights are uniform -> WLS == OLS.
+    x = np.linspace(400, 700, 400)
+    chs = _pair(540, 560, ca=0.6, cb=1.1)
+    obs = forward(x, chs, "absorbance")
+    ols = recover_concentrations(x, chs, obs, "absorbance", method="linear")
+    wls = recover_concentrations(x, chs, obs, "absorbance", method="wls")
+    assert np.allclose(ols, wls, atol=1e-8)
+
+
+def test_wls_beats_plain_linear_on_noisy_reflectance():
+    # Inverse-variance weighting downweights the R->0 blow-up: WLS should sit
+    # clearly between plain linear (worst) and nls (best).
+    x = np.linspace(400, 700, 400)
+    chs = _pair(540, 560)
+    noise = GaussianNoise(0.01)
+    lin = identifiability_under_noise(x, chs, noise, "reflectance", 300, scattering=0.6, seed=0, method="linear")
+    wls = identifiability_under_noise(x, chs, noise, "reflectance", 300, scattering=0.6, seed=0, method="wls")
+    nls = identifiability_under_noise(x, chs, noise, "reflectance", 300, scattering=0.6, seed=0, method="nls")
+    assert wls["rmse"].mean() < 0.8 * lin["rmse"].mean()
+    assert nls["rmse"].mean() <= wls["rmse"].mean() * 1.05
+
+
+def test_unknown_method_raises():
+    import pytest
+
+    x = np.linspace(400, 700, 200)
+    chs = _pair(470, 630)
+    obs = forward(x, chs, "absorbance")
+    with pytest.raises(ValueError):
+        recover_concentrations(x, chs, obs, "absorbance", method="bogus")
+
+
+# ---- SVD error prediction ---------------------------------------------------
+
+
+def test_predicted_std_scales_linearly_with_sigma():
+    x = np.linspace(400, 700, 400)
+    chs = _pair(470, 630)
+    p1 = predicted_parameter_std(x, chs, sigma=0.01)
+    p2 = predicted_parameter_std(x, chs, sigma=0.02)
+    assert np.allclose(p2, 2.0 * p1)
+
+
+def test_separated_peaks_condition_number_near_one():
+    x = np.linspace(400, 700, 600)
+    v = validate_error_prediction(x, _pair(470, 630), sigma=0.01, n_trials=200, seed=0)
+    assert v["condition_number"] < 1.05
+
+
+def test_separated_amplification_matches_svd_not_unity():
+    # Subtle point: with kappa ~ 1 the noise is not *amplified* relative to the
+    # best achievable, but the per-concentration error is still far below sigma
+    # because the fit averages noise over the whole grid. So the empirical
+    # amplification (RMSE / sigma) equals the SVD prediction (predicted_std /
+    # sigma), NOT 1.0 -- and that ratio is what kappa ~ 1 guarantees is minimal.
+    x = np.linspace(400, 700, 600)
+    v = validate_error_prediction(x, _pair(470, 630), sigma=0.01, n_trials=4000, seed=1)
+    svd_amplification = v["predicted_std"] / v["sigma"]
+    assert np.allclose(v["amplification"], svd_amplification, rtol=0.1)
+
+
+def test_overlap_has_larger_condition_number_and_amplification():
+    x = np.linspace(400, 700, 600)
+    sep = validate_error_prediction(x, _pair(470, 630), sigma=0.01, n_trials=2000, seed=1)
+    ovl = validate_error_prediction(x, _pair(540, 560), sigma=0.01, n_trials=2000, seed=1)
+    assert ovl["condition_number"] > sep["condition_number"]
+    assert ovl["amplification"].mean() > sep["amplification"].mean()
+
+
+def test_empirical_matches_predicted_within_a_few_percent():
+    # The core validation: Monte-Carlo RMSE should track SVD theory closely.
+    x = np.linspace(400, 700, 600)
+    for chs in (_pair(470, 630), _pair(540, 560)):
+        v = validate_error_prediction(x, chs, sigma=0.01, n_trials=4000, seed=1)
+        assert np.all(np.abs(v["ratio"] - 1.0) < 0.1)

@@ -1,0 +1,38 @@
+[project]
+name = "unknown"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "matplotlib>=3.10.9",
+    "numpy>=2.4.6",
+    "scipy>=1.17.1",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/unknown"]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.6",
+    "scipy-stubs>=1.17.1.5",
+]
+
+[tool.ruff]
+line-length = 100
+
+[tool.basedpyright]
+# Point the type checker at the uv-managed virtualenv so it resolves
+# installed packages and their stubs (e.g. scipy-stubs).
+venvPath = "."
+venv = ".venv"
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
