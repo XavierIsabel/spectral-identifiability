@@ -129,3 +129,51 @@ def test_n_chromophores_ensemble_identifiability():
     assert np.isinf(crb_drop[2])                 # C2's sole witness was Raman
     assert np.all(np.isfinite(crb_drop[[0, 1, 3]]))
     assert not is_identifiable([drs, flu])
+
+
+# ---- two DRS sensors: redundancy vs geometric complementarity ---------------
+
+
+def _drs_band(center_a, center_b, amp_a=1.0, amp_b=1.0, fwhm=25.0, scattering=1.0):
+    from unknown.multimodal import Sensor
+
+    w = np.linspace(400, 700, 400)
+    d = build_design(w, [
+        [{"center": center_a, "shape": "gaussian", "fwhm": fwhm, "amplitude": amp_a}],
+        [{"center": center_b, "shape": "gaussian", "fwhm": fwhm, "amplitude": amp_b}]])
+    return Sensor("drs", d, 0.02, "reflectance", scattering)
+
+
+def test_identical_drs_twins_are_pure_noise_averaging():
+    # Same band geometry -> column space unchanged -> CRB drops by exactly 1/sqrt(2)
+    # and the condition number (A/B confounding) is unchanged.
+    c = np.array([1.0, 1.0])
+    one = _drs_band(540, 560)
+    base = cramer_rao_bound_total([one], c).mean()
+    twin = cramer_rao_bound_total([one, _drs_band(540, 560)], c).mean()
+    assert np.isclose(twin / base, 1 / np.sqrt(2), rtol=1e-3)
+    k1 = np.linalg.cond(fisher_total([one], c))
+    k2 = np.linalg.cond(fisher_total([one, _drs_band(540, 560)], c))
+    assert np.isclose(k1, k2, rtol=1e-6)
+
+
+def test_amplitude_difference_does_not_break_confounding():
+    # Scaling peak heights rescales columns but does not rotate them: the A/B
+    # condition number stays ~unchanged and CRB does NOT beat 1/sqrt(2).
+    c = np.array([1.0, 1.0])
+    base = cramer_rao_bound_total([_drs_band(540, 560)], c).mean()
+    pair = [_drs_band(540, 560, amp_a=1.6, amp_b=0.4), _drs_band(540, 560, amp_a=0.4, amp_b=1.6)]
+    assert cramer_rao_bound_total(pair, c).mean() / base >= 1 / np.sqrt(2) - 1e-3
+
+
+def test_different_band_geometry_is_genuinely_complementary():
+    # A second DRS that RESOLVES the peaks (well-separated centers) rotates its
+    # columns: condition number falls toward 1 and CRB drops well below 1/sqrt(2).
+    c = np.array([1.0, 1.0])
+    confounded = _drs_band(540, 560)
+    base = cramer_rao_bound_total([confounded], c).mean()
+    pair = [confounded, _drs_band(470, 630)]
+    assert cramer_rao_bound_total(pair, c).mean() / base < 1 / np.sqrt(2)
+    k_single = np.linalg.cond(fisher_total([confounded], c))
+    k_pair = np.linalg.cond(fisher_total(pair, c))
+    assert k_pair < k_single
