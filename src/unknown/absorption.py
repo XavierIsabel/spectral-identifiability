@@ -506,6 +506,7 @@ def recover_concentrations_nwls(
     scattering: float = 1.0,
     n_reweight: int = 2,
     x0: ArrayLike | None = None,
+    space: str = "measurement",
 ) -> NDArray[np.float64]:
     """Nonlinear *weighted* least squares: NLS plus inverse-variance weights.
 
@@ -524,12 +525,31 @@ def recover_concentrations_nwls(
     (errors-in-variables), the same subtlety as in
     :func:`recover_concentrations_wls`.
 
+    Parameters
+    ----------
+    space : {"measurement", "absorbance"}
+        Which space the weighted residual is formed in. ``"measurement"``
+        (default) fits in the *observable's own* space (e.g. reflectance) -- the
+        noise stays where it physically is. ``"absorbance"`` first transforms the
+        data to absorbance (inverse Kubelka-Munk for reflectance), propagates the
+        noise variance through that inversion via the delta method
+        ``var(A) = (dA/dR)^2 var(R)``, and fits the linear absorbance model with
+        those weights. The two coincide for the ``"absorbance"`` observable;
+        for ``"reflectance"`` they differ because the inversion makes the
+        transformed noise non-Gaussian and biased (Jensen), which the diagonal
+        weighting cannot fully correct.
+
     Raises ``NotImplementedError`` if the noise model has no diagonal variance
     (e.g. correlated :class:`unknown.noise.BaselineDrift`).
     """
     x = np.asarray(x, dtype=np.float64)
     observed = np.asarray(observed, dtype=np.float64)
     d = design_matrix(x, chromophores, pathlength)
+
+    if space == "absorbance" and observable == "reflectance":
+        return _nwls_absorbance_space(d, observed, noise, scattering, n_reweight)
+    if space not in ("measurement", "absorbance"):
+        raise ValueError(f"unknown space: {space!r}")
 
     def model(c: NDArray[np.float64]) -> NDArray[np.float64]:
         a = d @ c
@@ -554,6 +574,36 @@ def recover_concentrations_nwls(
         sqrt_w = 1.0 / np.sqrt(np.maximum(var, floor))
         result = least_squares(lambda cc: sqrt_w * (model(cc) - observed), c, method="lm")
         c = result.x
+    return c
+
+
+def _nwls_absorbance_space(
+    d: NDArray[np.float64],
+    observed_r: NDArray[np.float64],
+    noise,
+    scattering: float,
+    n_reweight: int,
+) -> NDArray[np.float64]:
+    """Weighted fit in absorbance space: invert R->A, propagate variance, IRLS.
+
+    Data is transformed once (``A_obs = KM^-1(R_obs)``); the absorbance model
+    ``A(c) = D c`` is linear, so each IRLS step is a closed-form weighted solve.
+    Weights are ``1 / var(A)`` with ``var(A) = (dA/dR)^2 var(R)`` evaluated at the
+    *noise-decoupled* predicted reflectance (current fit), not at the noisy data.
+    """
+    a_obs = absorbance_from_reflectance(observed_r, scattering)
+    c, *_ = np.linalg.lstsq(d, a_obs, rcond=None)
+    for _ in range(max(1, n_reweight)):
+        r_pred = reflectance(d @ c, scattering)
+        var_r = np.asarray(noise.variance(r_pred), dtype=np.float64)
+        drda = _d_reflectance_d_absorbance(d @ c, scattering)
+        # var(A) = (dA/dR)^2 var(R) = var(R) / (dR/dA)^2; weight = 1/var(A).
+        denom = np.maximum(drda**2, np.max(drda**2) * 1e-12)
+        var_a = var_r / denom
+        floor = np.max(var_a) * 1e-12 if np.max(var_a) > 0 else 1.0
+        w = 1.0 / np.maximum(var_a, floor)
+        dtw = d.T * w
+        c = np.linalg.solve(dtw @ d, dtw @ a_obs)
     return c
 
 

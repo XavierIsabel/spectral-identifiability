@@ -390,3 +390,45 @@ def test_reflectance_space_nwls_attains_bound_under_heteroscedastic_noise():
     crb = cramer_rao_bound_noise(x, chs, noise, None, "reflectance", 1.0, s).mean()
     nwls = identifiability_under_noise(x, chs, noise, "reflectance", 800, scattering=s, seed=1, method="nwls")
     assert 0.9 < crb / nwls["rmse"].mean() < 1.1
+
+
+def test_nwls_reflectance_space_beats_absorbance_space():
+    # The real comparison: SAME weighted estimator (nwls), reflectance space vs
+    # absorbance space. Reflectance space (no inversion) reaches the CRB; the
+    # absorbance-space version is biased and less efficient because the R->A
+    # inversion makes the propagated noise non-Gaussian.
+    from unknown.absorption import cramer_rao_bound_noise, recover_concentrations_nwls
+    from unknown.noise import GaussianNoise
+
+    x = np.linspace(400, 700, 600)
+    chs = _pair(540, 560)
+    noise = GaussianNoise(0.03)
+    s = 0.6
+    truth = np.array([1.0, 1.0])
+    clean = forward(x, chs, "reflectance", scattering=s)
+    rng = np.random.default_rng(1)
+    est_R = np.empty((400, 2))
+    est_A = np.empty((400, 2))
+    for k in range(400):
+        noisy = noise.apply(clean, rng)
+        est_R[k] = recover_concentrations_nwls(x, chs, noisy, noise, "reflectance", 1.0, s, space="measurement")
+        est_A[k] = recover_concentrations_nwls(x, chs, noisy, noise, "reflectance", 1.0, s, space="absorbance")
+    crb = cramer_rao_bound_noise(x, chs, noise, None, "reflectance", 1.0, s).mean()
+    rmse_R = np.sqrt(np.mean((est_R - truth) ** 2, axis=0)).mean()
+    rmse_A = np.sqrt(np.mean((est_A - truth) ** 2, axis=0)).mean()
+    assert 0.9 < crb / rmse_R < 1.1            # reflectance space attains the bound
+    assert rmse_A > 1.5 * rmse_R               # absorbance space is markedly worse
+    assert np.abs(est_A.mean(0) - truth).mean() > np.abs(est_R.mean(0) - truth).mean()
+
+
+def test_nwls_spaces_agree_for_absorbance_observable():
+    # For an absorbance measurement there is no inversion, so both spaces coincide.
+    from unknown.absorption import recover_concentrations_nwls
+    from unknown.noise import GaussianNoise
+
+    x = np.linspace(400, 700, 400)
+    chs = _pair(540, 560, ca=0.7, cb=1.2)
+    obs = forward(x, chs, "absorbance")
+    a = recover_concentrations_nwls(x, chs, obs, GaussianNoise(0.02), "absorbance", space="measurement")
+    b = recover_concentrations_nwls(x, chs, obs, GaussianNoise(0.02), "absorbance", space="absorbance")
+    assert np.allclose(a, b, atol=1e-6)

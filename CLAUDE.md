@@ -45,7 +45,7 @@ core-code/
 │   └── multimodal.py         # Sensor fusion: n chromophores, partial/overlapping sensitivity
 ├── demos/                    # 14 runnable scripts; each saves a figure into exports/
 ├── exports/                  # generated figures (gitignored)
-├── tests/                    # pytest suite (117 tests; pythonpath=["src"])
+├── tests/                    # pytest suite (121 tests; pythonpath=["src"])
 └── pyproject.toml            # metadata, dev deps, ruff & pytest config
 ```
 
