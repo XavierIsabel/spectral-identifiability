@@ -78,6 +78,12 @@ lineshapes → chromophore spectra → absorbance → observable (+noise) → re
    for s≳1, and CRB ≡ the SVD prediction in the linear absorbance case).
    `layered.depth_bias_under_noise` adds a two-layer sample to expose
    **systematic** (surface-weighting) bias the flat model can't.
+6. **Data fusion**: `fisher_information_combined`/`cramer_rao_bound_combined`/
+   `recover_concentrations_joint` fit several observables (or partial-spectrum
+   detectors, via a per-channel `"x"`) jointly. Information adds, so fusion
+   rescues a concentration no single channel sees -- but only for
+   *complementary* channels; redundant ones (absorbance + reflectance encode the
+   same `D c`) add nothing.
 
 ## Key patterns
 
@@ -114,4 +120,9 @@ lineshapes → chromophore spectra → absorbance → observable (+noise) → re
       D as vectors + condition number + CRB efficiency of each estimator).
 - [ ] Depth model is two-layer / band-averaged `μₐ`; a continuous depth profile
       with wavelength-dependent penetration is a natural extension.
-- [ ] No SNR-vs-recovery sweep demo combining all three estimators on one axis.
+- [ ] No SNR-vs-recovery sweep demo combining all three estimators on one axis
+      (`error_floor_demo.py` sweeps SNR but for the homogeneous/inhomogeneous
+      contrast, using only the linear estimator).
+- Note: under reflectance the *linear* estimator has a tiny second-order
+  (Jensen) bias floor (~4e-4) from the nonlinear inversion; use `nls` to remove
+  it. This is ~1000x below the depth-mismatch floor in `error_floor_demo.py`.

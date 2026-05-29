@@ -97,3 +97,28 @@ def test_report_keys_and_shapes():
     for key in ("bias", "std", "rmse", "c_eff", "recovered_mean"):
         assert rep[key].shape == (2,)
     assert rep["estimates"].shape == (30, 2)
+
+
+def test_inhomogeneous_error_has_a_floor_homogeneous_does_not():
+    # The headline of error_floor_demo: with a depth-contrasted (inhomogeneous)
+    # sample the recovered RMSE floors onto the model-mismatch bias as noise -> 0,
+    # while a homogeneous sample's RMSE keeps shrinking with the noise.
+    import numpy as np
+
+    from unknown.noise import GaussianNoise
+
+    x = np.linspace(400, 700, 600)
+    tiny = 1e-4
+    homo = depth_bias_under_noise(
+        x, _species(), [1.0, 1.0], thickness=0.15, noise=GaussianNoise(tiny),
+        observable="reflectance", n_trials=400, scattering=2.0, seed=11,
+    )
+    inhomo = depth_bias_under_noise(
+        x, _species(), [2.0, 0.3], thickness=0.15, noise=GaussianNoise(tiny),
+        observable="reflectance", n_trials=400, scattering=2.0, seed=11,
+    )
+    # Inhomogeneous: RMSE is dominated by bias (a floor), not by the tiny noise.
+    assert inhomo["rmse"].mean() > 100 * tiny
+    assert np.allclose(inhomo["rmse"], np.abs(inhomo["bias"]), rtol=0.05)
+    # And it sits far above the homogeneous error at the same (tiny) noise.
+    assert inhomo["rmse"].mean() > 50 * homo["rmse"].mean()

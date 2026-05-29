@@ -50,6 +50,9 @@ __all__ = [
     "fisher_information",
     "cramer_rao_bound",
     "validate_cramer_rao",
+    "fisher_information_combined",
+    "cramer_rao_bound_combined",
+    "recover_concentrations_joint",
     "predicted_parameter_std",
     "validate_error_prediction",
     "recover_concentrations",
@@ -692,6 +695,118 @@ def validate_cramer_rao(
             x, chromophores, sigma, None, observable, pathlength, scattering
         ),
     }
+
+
+# --------------------------------------------------------------------------- #
+# Multimodal (data-fusion) recovery: combine several observables in one fit    #
+# --------------------------------------------------------------------------- #
+
+
+def fisher_information_combined(
+    x: ArrayLike,
+    chromophores: list[Chromophore],
+    channels: list[dict],
+    concentrations: ArrayLike | None = None,
+    pathlength: float = 1.0,
+) -> NDArray[np.float64]:
+    """Fisher information of the concentrations from *several* observables jointly.
+
+    Information from statistically independent measurement channels **adds**:
+    ``F_total = sum_m  J_m^T Sigma_m^-1 J_m``. Each channel ``m`` is a dict
+    ``{"observable": ..., "sigma": ..., "scattering": ..., "x": ...}``
+    (``scattering`` optional, default 1.0; ``x`` optional, defaults to the shared
+    grid -- pass a sub-range to model a detector that only covers part of the
+    spectrum). This additivity is the whole reason multimodality helps. Crucially,
+    redundant channels (e.g. absorbance and reflectance, which both encode the
+    same ``D c``) add little, whereas *complementary* channels -- ones whose
+    Jacobians constrain different concentration directions, such as a blue-window
+    and a red-window detector -- can rescue a direction neither sees alone.
+    """
+    if not channels:
+        raise ValueError("need at least one channel")
+    f = None
+    for spec in channels:
+        j = jacobian(
+            spec.get("x", x),
+            chromophores,
+            concentrations,
+            spec["observable"],
+            pathlength,
+            spec.get("scattering", 1.0),
+        )
+        contrib = (j.T @ j) / spec["sigma"] ** 2
+        f = contrib if f is None else f + contrib
+    return f
+
+
+def cramer_rao_bound_combined(
+    x: ArrayLike,
+    chromophores: list[Chromophore],
+    channels: list[dict],
+    concentrations: ArrayLike | None = None,
+    pathlength: float = 1.0,
+) -> NDArray[np.float64]:
+    """Cramer-Rao std bound for a joint fit over several observables.
+
+    ``sqrt(diag(F_total^-1))`` with ``F_total`` from
+    :func:`fisher_information_combined`. Never larger than the bound of any
+    single channel, and typically smaller (see that function).
+    """
+    f = fisher_information_combined(x, chromophores, channels, concentrations, pathlength)
+    return np.sqrt(np.diag(np.linalg.inv(f)))
+
+
+def recover_concentrations_joint(
+    x: ArrayLike,
+    chromophores: list[Chromophore],
+    observations: list[ArrayLike],
+    channels: list[dict],
+    pathlength: float = 1.0,
+    x0: ArrayLike | None = None,
+) -> NDArray[np.float64]:
+    """Joint nonlinear least-squares recovery from several observables at once.
+
+    Minimizes the stacked, noise-weighted residual
+    ``sum_m || (g_m(D c) - observed_m) / sigma_m ||^2`` over concentrations
+    ``c``, where ``g_m`` is the forward map of channel ``m``. The per-channel
+    ``1/sigma_m`` weighting makes this the maximum-likelihood estimator for
+    independent Gaussian noise, so it attains
+    :func:`cramer_rao_bound_combined`.
+
+    ``observations`` is a list of measured spectra parallel to ``channels``.
+    """
+    if len(observations) != len(channels):
+        raise ValueError("observations and channels must have equal length")
+    x = np.asarray(x, dtype=np.float64)
+    # Each channel may carry its own grid; cache its design matrix.
+    designs = [
+        design_matrix(spec.get("x", x), chromophores, pathlength) for spec in channels
+    ]
+
+    def model_for(spec: dict, d: NDArray[np.float64], c: NDArray[np.float64]) -> NDArray[np.float64]:
+        a = d @ c
+        obs = spec["observable"]
+        if obs == "absorbance":
+            return a
+        if obs == "reflectance":
+            return reflectance(a, spec.get("scattering", 1.0))
+        if obs == "transmittance":
+            return transmittance(a)
+        raise ValueError(f"unknown observable: {obs!r}")
+
+    obs_arrays = [np.asarray(o, dtype=np.float64) for o in observations]
+
+    def residual(c: NDArray[np.float64]) -> NDArray[np.float64]:
+        parts = [
+            (model_for(spec, d, c) - o) / spec["sigma"]
+            for spec, d, o in zip(channels, designs, obs_arrays)
+        ]
+        return np.concatenate(parts)
+
+    if x0 is None:
+        x0 = np.ones(len(chromophores), dtype=np.float64)
+    result = least_squares(residual, np.asarray(x0, dtype=np.float64), method="lm")
+    return result.x
 
 
 def identifiability_under_noise(

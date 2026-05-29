@@ -7,12 +7,15 @@ import numpy as np
 from unknown.absorption import (
     Chromophore,
     cramer_rao_bound,
+    cramer_rao_bound_combined,
     fisher_information,
+    fisher_information_combined,
     forward,
     identifiability_under_noise,
     jacobian,
     predicted_parameter_std,
     recover_concentrations,
+    recover_concentrations_joint,
     recover_concentrations_nls,
     recover_concentrations_wls,
     validate_cramer_rao,
@@ -230,3 +233,68 @@ def test_no_estimator_beats_the_bound():
         r = identifiability_under_noise(x, chs, GaussianNoise(0.01), "reflectance",
                                         2000, scattering=2.0, seed=3, method=method)
         assert r["std"].mean() >= crb * 0.95
+
+
+# ---- multimodal data fusion -------------------------------------------------
+
+
+def test_combined_fisher_is_sum_of_channels():
+    x = np.linspace(400, 700, 400)
+    chs = _pair(540, 560)
+    f_abs = fisher_information(x, chs, 0.02, observable="absorbance")
+    f_refl = fisher_information(x, chs, 0.03, observable="reflectance", scattering=0.8)
+    channels = [
+        {"observable": "absorbance", "sigma": 0.02},
+        {"observable": "reflectance", "sigma": 0.03, "scattering": 0.8},
+    ]
+    assert np.allclose(fisher_information_combined(x, chs, channels), f_abs + f_refl)
+
+
+def test_combined_crb_never_worse_than_single():
+    x = np.linspace(400, 700, 400)
+    chs = _pair(540, 560)
+    crb_abs = cramer_rao_bound(x, chs, 0.02, observable="absorbance")
+    channels = [
+        {"observable": "absorbance", "sigma": 0.02},
+        {"observable": "reflectance", "sigma": 0.02, "scattering": 0.8},
+    ]
+    crb_comb = cramer_rao_bound_combined(x, chs, channels)
+    assert np.all(crb_comb <= crb_abs + 1e-12)
+
+
+def test_complementary_windows_rescue_blind_component():
+    # Each partial detector is blind to one separated peak (huge CRB); together
+    # both concentrations become well-determined.
+    chs = _pair(470, 630)
+    x_blue = np.linspace(400, 550, 300)
+    x_red = np.linspace(550, 700, 300)
+    crb_blue = cramer_rao_bound_combined(x_blue, chs, [{"observable": "absorbance", "sigma": 0.02, "x": x_blue}])
+    crb_comb = cramer_rao_bound_combined(
+        x_blue, chs,
+        [{"observable": "absorbance", "sigma": 0.02, "x": x_blue},
+         {"observable": "absorbance", "sigma": 0.02, "x": x_red}],
+    )
+    assert crb_blue[1] > 100.0            # blue detector cannot see B
+    assert np.all(crb_comb < 0.05)        # fusion sees both
+
+
+def test_joint_recovery_noise_free():
+    chs = _pair(470, 630, ca=0.6, cb=1.2)
+    x_blue = np.linspace(400, 550, 300)
+    x_red = np.linspace(550, 700, 300)
+    channels = [
+        {"observable": "absorbance", "sigma": 0.02, "x": x_blue},
+        {"observable": "absorbance", "sigma": 0.02, "x": x_red},
+    ]
+    obs = [forward(ch["x"], chs, ch["observable"]) for ch in channels]
+    rec = recover_concentrations_joint(x_blue, chs, obs, channels)
+    assert np.allclose(rec, [0.6, 1.2], atol=1e-6)
+
+
+def test_joint_recovery_length_mismatch_raises():
+    import pytest
+
+    x = np.linspace(400, 700, 200)
+    chs = _pair(470, 630)
+    with pytest.raises(ValueError):
+        recover_concentrations_joint(x, chs, [forward(x, chs, "absorbance")], [])
