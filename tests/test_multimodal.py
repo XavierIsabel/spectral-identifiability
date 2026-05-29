@@ -237,3 +237,53 @@ def test_dichromat_loses_the_red_green_axis():
     di, _ = _cone_sensors([460, 540, 620], cone_set=("S", "M"))
     assert np.all(np.isfinite(cramer_rao_bound_total(tri, np.ones(3))))
     assert np.any(np.isinf(cramer_rao_bound_total(di, np.ones(3))))
+
+
+# ---- mediation theorem: indirect rescue via Fisher off-diagonal -------------
+
+
+def test_mediation_theorem_exact_for_two_chromophores():
+    # THEOREM: adding a mediator(A)-only sensor improves the target(B) by exactly
+    # dVar(B) = dVar(A) * (F_AB/F_BB)^2.  Exact to machine precision because the
+    # 2x2 Fisher inverse is closed-form and the added sensor is purely A.
+    from unknown.multimodal import Sensor, build_design, mediation_decomposition
+
+    w_drs = np.linspace(400, 700, 400)
+    w_ram = np.linspace(800, 2000, 400)
+    drs = build_design(w_drs, [
+        [{"center": 540, "shape": "gaussian", "fwhm": 25, "amplitude": 1.0}],
+        [{"center": 560, "shape": "gaussian", "fwhm": 25, "amplitude": 1.0}]])
+    ram_a = build_design(w_ram, [
+        [{"center": 1200, "shape": "lorentzian", "fwhm": 15, "amplitude": 1.0}], None])
+    base = [Sensor("drs", drs, 0.02, "reflectance", 1.0)]
+    add = [Sensor("ram", ram_a, 0.02, "linear")]
+    m = mediation_decomposition(base, add, np.array([1.0, 1.0]), target=1, mediator=0)
+
+    # The mediator-only sensor must touch ONLY the A-A Fisher entry.
+    assert abs(m["delta_F"][0, 1]) < 1e-6
+    assert abs(m["delta_F"][1, 1]) < 1e-6
+    assert m["delta_F"][0, 0] > 0
+    # The identity holds to machine precision.
+    assert abs(m["ratio"] - 1.0) < 1e-9
+    # And B genuinely improved (it was confounded, now sharpened).
+    assert m["crb_target_after"] < m["crb_target_before"]
+    assert m["dvar_target"] > 0
+
+
+def test_no_coupling_means_no_rescue():
+    # If the two chromophores do NOT overlap in the DRS (orthogonal columns),
+    # F_AB = 0, so pinning A cannot help B at all: dVar(B) = 0.
+    from unknown.multimodal import Sensor, build_design, mediation_decomposition
+
+    w_drs = np.linspace(400, 700, 400)
+    w_ram = np.linspace(800, 2000, 400)
+    drs_sep = build_design(w_drs, [
+        [{"center": 460, "shape": "gaussian", "fwhm": 20, "amplitude": 1.0}],
+        [{"center": 640, "shape": "gaussian", "fwhm": 20, "amplitude": 1.0}]])
+    ram_a = build_design(w_ram, [
+        [{"center": 1200, "shape": "lorentzian", "fwhm": 15, "amplitude": 1.0}], None])
+    base = [Sensor("drs", drs_sep, 0.02, "reflectance", 1.0)]
+    add = [Sensor("ram", ram_a, 0.02, "linear")]
+    m = mediation_decomposition(base, add, np.array([1.0, 1.0]), target=1, mediator=0)
+    assert abs(m["coupling"]) < 1e-3          # no spectral overlap -> no coupling
+    assert abs(m["dvar_target"]) < 1e-6 * abs(m["dvar_mediator"]) + 1e-12  # B not rescued

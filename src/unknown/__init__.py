@@ -60,6 +60,7 @@ from unknown.multimodal import (
     cramer_rao_bound_total,
     fisher_total,
     is_identifiable,
+    mediation_decomposition,
     recover_concentrations_sensors,
     sensitivity_matrix,
     sensor_forward,
@@ -137,5 +138,6 @@ __all__ = [
     "sensor_jacobian",
     "fisher_total",
     "cramer_rao_bound_total",
+    "mediation_decomposition",
     "recover_concentrations_sensors",
 ]

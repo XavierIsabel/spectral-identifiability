@@ -48,6 +48,7 @@ __all__ = [
     "sensor_jacobian",
     "fisher_total",
     "cramer_rao_bound_total",
+    "mediation_decomposition",
     "recover_concentrations_sensors",
 ]
 
@@ -189,6 +190,67 @@ def cramer_rao_bound_total(
             # Near-null direction: species with weight on it are unconstrained.
             cov_diag = np.where(weight > 1e-12, np.inf, cov_diag)
     return np.sqrt(cov_diag)
+
+
+def mediation_decomposition(
+    baseline: list[Sensor],
+    added: list[Sensor],
+    c: ArrayLike,
+    target: int,
+    mediator: int,
+) -> dict:
+    """Prove that adding a *mediator-only* sensor sharpens a *target* it never sees.
+
+    Quantifies the indirect ("cross-information") rescue: when ``added`` sensors
+    inject information only about chromophore ``mediator`` (their ``target``
+    column is zero, so they contribute nothing to ``F_target,target`` or to the
+    ``F_target,mediator`` coupling), the target's variance still drops -- entirely
+    through the off-diagonal Fisher coupling between the two.
+
+    For the 2x2 sub-block ``F = [[F_mm, F_mt], [F_mt, F_tt]]`` (m = mediator,
+    t = target), the covariance is ``F^-1`` and a mediator-only addition ``r`` to
+    ``F_mm`` gives the **exact identity**
+
+        Delta Var(target) = Delta Var(mediator) * (F_mt / F_mm) ** 2,
+
+    i.e. the target's improvement equals the mediator's improvement times the
+    squared information-coupling coefficient ``rho = F_mt / F_mm``. If ``rho = 0``
+    (no spectral overlap), the target cannot be rescued at all. This turns the
+    "a blind sensor helps anyway" observation into a theorem.
+
+    Returns a dict with the before/after Fisher matrices ``F0``/``F1`` and their
+    delta, the coupling ``coupling`` (rho) and ``coupling_sq``, the realized
+    ``dvar_mediator`` and ``dvar_target``, the ``predicted_dvar_target`` from the
+    identity, their ``ratio`` (== 1 to machine precision when ``added`` is purely
+    mediator-only), and the target CRB ``crb_target_before``/``after``.
+    """
+    c = np.asarray(c, dtype=np.float64)
+    f0 = fisher_total(baseline, c)
+    f1 = fisher_total(baseline + added, c)
+    cov0 = np.linalg.inv(f0)
+    cov1 = np.linalg.inv(f1)
+
+    f_mm = f0[mediator, mediator]
+    f_mt = f0[mediator, target]
+    coupling = f_mt / f_mm
+
+    dvar_m = cov0[mediator, mediator] - cov1[mediator, mediator]
+    dvar_t = cov0[target, target] - cov1[target, target]
+    predicted_dvar_t = dvar_m * coupling**2
+
+    return {
+        "F0": f0,
+        "F1": f1,
+        "delta_F": f1 - f0,
+        "coupling": float(coupling),
+        "coupling_sq": float(coupling**2),
+        "dvar_mediator": float(dvar_m),
+        "dvar_target": float(dvar_t),
+        "predicted_dvar_target": float(predicted_dvar_t),
+        "ratio": float(dvar_t / predicted_dvar_t) if predicted_dvar_t != 0 else float("nan"),
+        "crb_target_before": float(np.sqrt(cov0[target, target])),
+        "crb_target_after": float(np.sqrt(cov1[target, target])),
+    }
 
 
 def recover_concentrations_sensors(

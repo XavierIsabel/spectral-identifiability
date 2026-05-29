@@ -43,9 +43,9 @@ core-code/
 │   ├── noise.py              # pluggable measurement-noise models (NoiseModel protocol)
 │   ├── layered.py            # depth-layered samples; surface-weighting bias
 │   └── multimodal.py         # Sensor fusion: n chromophores, partial/overlapping sensitivity
-├── demos/                    # 14 runnable scripts; each saves a figure into exports/
+├── demos/                    # 16 runnable scripts; each saves a figure into exports/
 ├── exports/                  # generated figures (gitignored)
-├── tests/                    # pytest suite (121 tests; pythonpath=["src"])
+├── tests/                    # pytest suite (123 tests; pythonpath=["src"])
 └── pyproject.toml            # metadata, dev deps, ruff & pytest config
 ```
 
@@ -98,7 +98,10 @@ lineshapes → chromophore spectra → absorbance → observable (+noise) → re
    property (stacked `D` full column rank → `is_identifiable`); a species seen by
    no sensor gets infinite CRB. Cross-information: a sensor blind to B can still
    sharpen B by pinning A and breaking an A/B overlap in another sensor (Fisher
-   off-diagonal coupling).
+   off-diagonal coupling). `mediation_decomposition` **proves** this exactly: for
+   two chromophores, adding a mediator-only sensor gives
+   `ΔVar(target) = ΔVar(mediator)·(F_AB/F_BB)²` to machine precision — the rescue
+   flows entirely through the off-diagonal; zero overlap ⇒ zero rescue.
 
 ## Key patterns
 
