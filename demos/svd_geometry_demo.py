@@ -111,8 +111,13 @@ def main() -> None:
     for ax, (name, chs) in zip(axes[:2], regimes.items()):
         d = design_matrix(x, chs)
         # Orthonormal basis for the column span via QR -> faithful 2D coordinates.
-        q, _ = np.linalg.qr(d)
-        coords = q[:, :2].T @ d  # (2, 2): each column's coords in the plane
+        # coords = q.T @ d equals R (upper-triangular); flip rows to a positive
+        # diagonal so the arrows fall in the upper-right quadrant (QR sign is
+        # otherwise arbitrary and can point col A off-screen to the left).
+        q, r = np.linalg.qr(d)
+        signs = np.sign(np.diag(r))
+        signs[signs == 0] = 1.0
+        coords = (signs[:, None] * r)  # (2, 2): each column's coords in the plane
         g = geoms[name]
         col_colors = ("#1f77b4", "#ff7f0e")
         for (lbl, col), c in zip(zip(("A", "B"), coords.T), col_colors):
@@ -122,8 +127,8 @@ def main() -> None:
             )
             ax.text(col[0] * 1.08, col[1] * 1.08, f"col {lbl}", fontsize=11, color=c)
         lim = np.abs(coords).max() * 1.3
-        ax.set_xlim(-lim * 0.15, lim)
-        ax.set_ylim(-lim, lim)
+        ax.set_xlim(-lim * 0.25, lim)
+        ax.set_ylim(-lim * 0.25, lim)
         ax.axhline(0, color="gray", lw=0.5)
         ax.axvline(0, color="gray", lw=0.5)
         ax.set_aspect("equal")
