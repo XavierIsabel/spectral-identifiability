@@ -33,7 +33,7 @@ local `.venv/`.
 ### Development
 
 ```bash
-uv run pytest                            # run the test suite (107 tests)
+uv run pytest                            # run the test suite (118 tests)
 uv run python demos/absorption_demo.py   # run a demo; writes a PNG to exports/
 uv run ruff check src/ tests/ demos/     # lint
 uv run ruff format src/ tests/ demos/    # format

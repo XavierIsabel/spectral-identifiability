@@ -46,6 +46,8 @@ __all__ = [
     "absorbance_from_transmittance",
     "recover_concentrations_wls",
     "recover_concentrations_nls",
+    "recover_concentrations_nwls",
+    "cramer_rao_bound_noise",
     "jacobian",
     "fisher_information",
     "cramer_rao_bound",
@@ -317,13 +319,14 @@ def recover_concentrations(
     pathlength: float = 1.0,
     scattering: float = 1.0,
     method: str = "linear",
+    noise=None,
 ) -> NDArray[np.float64]:
     """Least-squares estimate of concentrations from a (possibly noisy) observable.
 
     The chromophores supply only their *shapes* (molar absorptivities); their
     stored concentrations are ignored.
 
-    Two estimators (``method``):
+    Estimators (``method``):
 
     * ``"linear"`` (default) -- map the observable *back* to absorbance
       (identity / inverse-KM / inverse-Beer-Lambert) and linearly unmix against
@@ -337,8 +340,12 @@ def recover_concentrations(
       model the observable from trial concentrations and fit
       ``observed``. Noise is never inverted, so for reflectance this is the
       statistically correct estimator and avoids the inversion blow-up.
+    * ``"nwls"`` -- nonlinear *weighted* least squares (requires ``noise=``): NLS
+      with inverse-variance weights from the noise model. The maximum-likelihood
+      estimator for *heteroscedastic* noise (Poisson, proportional); reduces to
+      ``"nls"`` for homoscedastic Gaussian noise.
 
-    For ``"absorbance"`` the two methods coincide (the forward map is linear).
+    For ``"absorbance"`` the linear and nls methods coincide (linear forward map).
     """
     if method == "linear":
         return _recover_linear(
@@ -351,6 +358,12 @@ def recover_concentrations(
     if method == "nls":
         return recover_concentrations_nls(
             x, chromophores, observed, observable, pathlength, scattering
+        )
+    if method == "nwls":
+        if noise is None:
+            raise ValueError("method='nwls' requires a noise model (noise=...)")
+        return recover_concentrations_nwls(
+            x, chromophores, observed, noise, observable, pathlength, scattering
         )
     raise ValueError(f"unknown method: {method!r}")
 
@@ -481,6 +494,97 @@ def recover_concentrations_nls(
 
     result = least_squares(lambda c: model(c) - observed, x0, method="lm")
     return result.x
+
+
+def recover_concentrations_nwls(
+    x: ArrayLike,
+    chromophores: list[Chromophore],
+    observed: ArrayLike,
+    noise,
+    observable: str = "absorbance",
+    pathlength: float = 1.0,
+    scattering: float = 1.0,
+    n_reweight: int = 2,
+    x0: ArrayLike | None = None,
+) -> NDArray[np.float64]:
+    """Nonlinear *weighted* least squares: NLS plus inverse-variance weights.
+
+    Minimizes ``sum_k w_k (forward(c)_k - observed_k)^2`` where the weights
+    ``w_k = 1 / noise.variance(forward(c))_k`` are the inverse per-point variance
+    of the noise model (see :meth:`unknown.noise.NoiseModel.variance`). This is
+    the maximum-likelihood estimator for *heteroscedastic* noise -- Poisson (shot)
+    or proportional noise, where the spread differs across wavelength -- so it
+    reaches the Cramer-Rao bound where plain :func:`recover_concentrations_nls`
+    (which weights every point equally) does not.
+
+    For homoscedastic Gaussian noise the weights are uniform and NWLS coincides
+    with NLS. The weights are evaluated at a *noise-decoupled* prediction (the
+    current fit's clean spectrum, refreshed over ``n_reweight`` IRLS steps), not
+    at the noisy data -- weighting on the data itself would bias the estimate
+    (errors-in-variables), the same subtlety as in
+    :func:`recover_concentrations_wls`.
+
+    Raises ``NotImplementedError`` if the noise model has no diagonal variance
+    (e.g. correlated :class:`unknown.noise.BaselineDrift`).
+    """
+    x = np.asarray(x, dtype=np.float64)
+    observed = np.asarray(observed, dtype=np.float64)
+    d = design_matrix(x, chromophores, pathlength)
+
+    def model(c: NDArray[np.float64]) -> NDArray[np.float64]:
+        a = d @ c
+        if observable == "absorbance":
+            return a
+        if observable == "reflectance":
+            return reflectance(a, scattering)
+        if observable == "transmittance":
+            return transmittance(a)
+        raise ValueError(f"unknown observable: {observable!r}")
+
+    if x0 is None:
+        x0 = recover_concentrations_nls(
+            x, chromophores, observed, observable, pathlength, scattering
+        )
+    c = np.asarray(x0, dtype=np.float64)
+
+    for _ in range(max(1, n_reweight)):
+        var = np.asarray(noise.variance(model(c)), dtype=np.float64)
+        # Floor tiny/zero variances (e.g. shot noise where the signal is ~0).
+        floor = np.max(var) * 1e-12 if np.max(var) > 0 else 1.0
+        sqrt_w = 1.0 / np.sqrt(np.maximum(var, floor))
+        result = least_squares(lambda cc: sqrt_w * (model(cc) - observed), c, method="lm")
+        c = result.x
+    return c
+
+
+def cramer_rao_bound_noise(
+    x: ArrayLike,
+    chromophores: list[Chromophore],
+    noise,
+    concentrations: ArrayLike | None = None,
+    observable: str = "absorbance",
+    pathlength: float = 1.0,
+    scattering: float = 1.0,
+) -> NDArray[np.float64]:
+    """Cramer-Rao bound for a (possibly heteroscedastic) noise model.
+
+    Generalizes :func:`cramer_rao_bound` to a non-constant noise covariance:
+    ``F = J^T Sigma^-1 J`` with ``Sigma = diag(noise.variance(clean))`` evaluated
+    at the true concentrations' clean observable. This is the floor the NWLS /
+    maximum-likelihood estimator attains; plain NLS (uniform weights) generally
+    sits above it for heteroscedastic noise.
+    """
+    if concentrations is None:
+        c = np.array([ch.concentration for ch in chromophores], dtype=np.float64)
+    else:
+        c = np.asarray(concentrations, dtype=np.float64)
+    j = jacobian(x, chromophores, c, observable, pathlength, scattering)
+    clean = forward(x, chromophores, observable, pathlength, scattering)
+    var = np.asarray(noise.variance(clean), dtype=np.float64)
+    floor = np.max(var) * 1e-12 if np.max(var) > 0 else 1.0
+    inv_var = 1.0 / np.maximum(var, floor)
+    fisher = (j.T * inv_var) @ j
+    return np.sqrt(np.diag(np.linalg.inv(fisher)))
 
 
 def predicted_parameter_std(
@@ -842,7 +946,7 @@ def identifiability_under_noise(
     for k in range(n_trials):
         noisy = noise.apply(clean, rng)
         estimates[k] = recover_concentrations(
-            x, chromophores, noisy, observable, pathlength, scattering, method
+            x, chromophores, noisy, observable, pathlength, scattering, method, noise
         )
 
     bias = estimates.mean(axis=0) - true

@@ -43,9 +43,9 @@ core-code/
 │   ├── noise.py              # pluggable measurement-noise models (NoiseModel protocol)
 │   ├── layered.py            # depth-layered samples; surface-weighting bias
 │   └── multimodal.py         # Sensor fusion: n chromophores, partial/overlapping sensitivity
-├── demos/                    # 13 runnable scripts; each saves a figure into exports/
+├── demos/                    # 14 runnable scripts; each saves a figure into exports/
 ├── exports/                  # generated figures (gitignored)
-├── tests/                    # pytest suite (107 tests; pythonpath=["src"])
+├── tests/                    # pytest suite (118 tests; pythonpath=["src"])
 └── pyproject.toml            # metadata, dev deps, ruff & pytest config
 ```
 
@@ -65,12 +65,17 @@ lineshapes → chromophore spectra → absorbance → observable (+noise) → re
    absorbance → diffuse reflectance via Kubelka-Munk (**nonlinear**, knob = the
    `scattering` coefficient `s`).
 3. **`noise`** corrupts any spectrum: a `NoiseModel` is anything with
-   `apply(y, rng) -> ndarray`. Built-ins: `GaussianNoise`, `ProportionalNoise`,
-   `PoissonNoise`, `BaselineDrift`, `CompositeNoise`.
+   `apply(y, rng) -> ndarray` and `variance(y) -> ndarray` (the per-point noise
+   variance, used for inverse-variance weighting). Built-ins: `GaussianNoise`,
+   `ProportionalNoise`, `PoissonNoise`, `BaselineDrift` (correlated — `variance`
+   raises), `CompositeNoise`.
 4. **Recovery** (`recover_concentrations`, `method=`): `"linear"` (invert the
    observable to absorbance, then OLS unmix), `"wls"` (inverse-variance weighted —
    the right fix for the reflectance R→0 noise blow-up), `"nls"` (nonlinear least
-   squares fit in measurement space, no inversion — the gold standard).
+   squares fit in measurement space, no inversion — the gold standard for
+   homoscedastic noise), `"nwls"` (nonlinear *weighted* LS; needs `noise=`; the
+   MLE for heteroscedastic Poisson/proportional noise — reaches the CRB where
+   NLS doesn't).
 5. **Scoring**: `identifiability_under_noise` (Monte-Carlo RMSE/bias/corr vs
    ground truth), `predicted_parameter_std` + `validate_error_prediction` (SVD
    theory σ·√diag((DᵀD)⁻¹), validated against Monte-Carlo), `pair_identifiability`

@@ -298,3 +298,67 @@ def test_joint_recovery_length_mismatch_raises():
     chs = _pair(470, 630)
     with pytest.raises(ValueError):
         recover_concentrations_joint(x, chs, [forward(x, chs, "absorbance")], [])
+
+
+# ---- nonlinear weighted least squares (NWLS) --------------------------------
+
+
+def test_nwls_equals_nls_for_homoscedastic_gaussian():
+    # Uniform variance -> uniform weights -> NWLS coincides with NLS.
+    from unknown.absorption import recover_concentrations_nwls
+
+    x = np.linspace(400, 700, 400)
+    chs = _pair(540, 560, ca=0.7, cb=1.3)
+    obs = forward(x, chs, "absorbance")
+    nls = recover_concentrations_nls(x, chs, obs, "absorbance")
+    nwls = recover_concentrations_nwls(x, chs, obs, GaussianNoise(0.02), "absorbance")
+    assert np.allclose(nls, nwls, atol=1e-6)
+
+
+def test_nwls_noise_free_recovery():
+    from unknown.absorption import recover_concentrations_nwls
+    from unknown.noise import ProportionalNoise
+
+    x = np.linspace(400, 700, 400)
+    chs = _pair(540, 560, ca=0.6, cb=1.1)
+    obs = forward(x, chs, "absorbance")
+    rec = recover_concentrations_nwls(x, chs, obs, ProportionalNoise(0.05), "absorbance")
+    assert np.allclose(rec, [0.6, 1.1], atol=1e-4)
+
+
+def test_nwls_beats_nls_for_heteroscedastic_noise():
+    # Proportional noise is heteroscedastic -> NWLS (inverse-variance) should
+    # recover concentrations more accurately than unweighted NLS.
+    from unknown.noise import ProportionalNoise
+
+    x = np.linspace(400, 700, 600)
+    chs = _pair(540, 560)
+    noise = ProportionalNoise(0.08)
+    nls = identifiability_under_noise(x, chs, noise, "absorbance", 600, seed=1, method="nls")
+    nwls = identifiability_under_noise(x, chs, noise, "absorbance", 600, seed=1, method="nwls")
+    assert nwls["rmse"].mean() < 0.9 * nls["rmse"].mean()
+
+
+def test_nwls_attains_the_heteroscedastic_cramer_rao_bound():
+    from unknown.absorption import cramer_rao_bound_noise
+    from unknown.noise import PoissonNoise
+
+    x = np.linspace(400, 700, 600)
+    chs = _pair(540, 560)
+    noise = PoissonNoise(2000.0)
+    crb = cramer_rao_bound_noise(x, chs, noise, None, "absorbance").mean()
+    nwls = identifiability_under_noise(x, chs, noise, "absorbance", 800, seed=1, method="nwls")
+    eff = crb / nwls["rmse"].mean()
+    assert 0.9 < eff < 1.1            # NWLS reaches the bound
+    nls = identifiability_under_noise(x, chs, noise, "absorbance", 800, seed=1, method="nls")
+    assert crb / nls["rmse"].mean() < eff   # NLS is less efficient
+
+
+def test_nwls_requires_noise_in_dispatch():
+    import pytest
+
+    x = np.linspace(400, 700, 200)
+    chs = _pair(540, 560)
+    obs = forward(x, chs, "absorbance")
+    with pytest.raises(ValueError):
+        recover_concentrations(x, chs, obs, "absorbance", method="nwls")

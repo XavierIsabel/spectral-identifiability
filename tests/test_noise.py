@@ -90,3 +90,46 @@ def test_as_rng_passthrough():
 def test_models_satisfy_protocol():
     for model in (GaussianNoise(0.1), ProportionalNoise(0.1), PoissonNoise(10.0), BaselineDrift(0.1)):
         assert isinstance(model, NoiseModel)
+
+
+# ---- per-point variance (for NWLS weighting) --------------------------------
+
+
+def test_gaussian_variance_is_constant():
+    y = np.linspace(0, 5, 100)
+    v = GaussianNoise(0.3).variance(y)
+    assert np.allclose(v, 0.3**2)
+
+
+def test_proportional_variance_scales_as_signal_squared():
+    y = np.array([1.0, 2.0, 4.0])
+    v = ProportionalNoise(0.1).variance(y)
+    assert np.allclose(v, (0.1 * y) ** 2)
+
+
+def test_poisson_variance_is_signal_over_scale():
+    y = np.array([0.0, 1.0, 5.0])
+    v = PoissonNoise(scale=100.0).variance(y)
+    assert np.allclose(v, y / 100.0)
+
+
+def test_variance_matches_empirical_spread():
+    # The declared variance must match the actual sampled spread of apply().
+    rng = np.random.default_rng(0)
+    y = np.full(200_000, 3.0)
+    for model in (GaussianNoise(0.2), ProportionalNoise(0.1), PoissonNoise(500.0)):
+        sample = model.apply(y, rng)
+        assert np.isclose(sample.var(), model.variance(y)[0], rtol=0.05)
+
+
+def test_composite_variance_adds():
+    y = np.full(50, 2.0)
+    comp = CompositeNoise([GaussianNoise(0.1), GaussianNoise(0.2)])
+    assert np.allclose(comp.variance(y), 0.1**2 + 0.2**2)
+
+
+def test_baseline_drift_variance_not_implemented():
+    import pytest
+
+    with pytest.raises(NotImplementedError):
+        BaselineDrift(0.1).variance(np.zeros(10))

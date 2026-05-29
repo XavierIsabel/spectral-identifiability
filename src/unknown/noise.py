@@ -53,6 +53,16 @@ class NoiseModel(Protocol):
         """Return a noisy copy of ``y`` (same shape)."""
         ...
 
+    def variance(self, y: NDArray[np.float64]) -> NDArray[np.float64]:
+        """Per-point noise variance as a function of the clean signal ``y``.
+
+        This is what inverse-variance (maximum-likelihood) weighting needs: the
+        optimal weight at each point is ``1 / variance(y)``. Models for which a
+        diagonal variance is ill-defined (e.g. correlated baseline drift) raise
+        ``NotImplementedError``.
+        """
+        ...
+
 
 @dataclass
 class GaussianNoise:
@@ -68,6 +78,10 @@ class GaussianNoise:
     ) -> NDArray[np.float64]:
         y = np.asarray(y, dtype=np.float64)
         return y + rng.normal(0.0, self.sigma, size=y.shape)
+
+    def variance(self, y: NDArray[np.float64]) -> NDArray[np.float64]:
+        # Homoscedastic: same variance everywhere, independent of the signal.
+        return np.full_like(np.asarray(y, dtype=np.float64), self.sigma**2)
 
 
 @dataclass
@@ -85,6 +99,10 @@ class ProportionalNoise:
     ) -> NDArray[np.float64]:
         y = np.asarray(y, dtype=np.float64)
         return y * (1.0 + rng.normal(0.0, self.rel, size=y.shape))
+
+    def variance(self, y: NDArray[np.float64]) -> NDArray[np.float64]:
+        # Heteroscedastic: std scales with the signal, so var ~ (rel * y)^2.
+        return (self.rel * np.asarray(y, dtype=np.float64)) ** 2
 
 
 @dataclass
@@ -104,6 +122,10 @@ class PoissonNoise:
         y = np.asarray(y, dtype=np.float64)
         lam = np.clip(y * self.scale, 0.0, None)
         return rng.poisson(lam).astype(np.float64) / self.scale
+
+    def variance(self, y: NDArray[np.float64]) -> NDArray[np.float64]:
+        # Shot noise: var(counts) = counts = y*scale; rescaled by 1/scale^2 -> y/scale.
+        return np.clip(np.asarray(y, dtype=np.float64), 0.0, None) / self.scale
 
 
 @dataclass
@@ -132,6 +154,14 @@ class BaselineDrift:
             base = base / peak
         return y + self.amplitude * base
 
+    def variance(self, y: NDArray[np.float64]) -> NDArray[np.float64]:
+        # Baseline drift is correlated across the grid -- a single low-order
+        # polynomial, not point-wise noise -- so a diagonal variance for
+        # inverse-variance weighting is ill-defined.
+        raise NotImplementedError(
+            "BaselineDrift is correlated; no diagonal variance for NWLS weighting"
+        )
+
 
 @dataclass
 class CompositeNoise:
@@ -146,6 +176,12 @@ class CompositeNoise:
         for model in self.models:
             out = model.apply(out, rng)
         return out
+
+    def variance(self, y: NDArray[np.float64]) -> NDArray[np.float64]:
+        # Independent components -> variances add (evaluated at the clean signal;
+        # exact for additive components, a good approximation for small noise).
+        y = np.asarray(y, dtype=np.float64)
+        return sum(model.variance(y) for model in self.models)
 
 
 def as_rng(seed_or_rng: int | np.random.Generator | None = None) -> np.random.Generator:
