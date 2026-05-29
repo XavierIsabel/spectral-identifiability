@@ -5,12 +5,14 @@ concentrations** from spectral measurements. Given a mixture of light-absorbing
 species whose absorption peaks may overlap, it asks: how reliably can the
 individual concentrations be recovered, and how does that depend on the
 observable (absorbance vs diffuse reflectance), measurement noise, the choice of
-estimator, and the sample's depth structure?
+estimator, the sample's depth structure, and fusion of multiple sensors?
 
 It builds synthetic spectra from line shapes, forward-models them to an
 observable, adds pluggable noise, recovers concentrations (linear / weighted /
 nonlinear least squares), and scores the recovery error against ground truth via
-Monte-Carlo and closed-form (SVD) predictions.
+Monte-Carlo and closed-form (SVD / Fisher / Cramér–Rao) predictions. It also
+fuses heterogeneous sensors (e.g. Raman + diffuse reflectance) over n
+chromophores, including sensors that are blind to some species.
 
 ## Getting Started
 
@@ -31,7 +33,7 @@ local `.venv/`.
 ### Development
 
 ```bash
-uv run pytest                            # run the test suite (76 tests)
+uv run pytest                            # run the test suite (99 tests)
 uv run python demos/absorption_demo.py   # run a demo; writes a PNG to exports/
 uv run ruff check src/ tests/ demos/     # lint
 uv run ruff format src/ tests/ demos/    # format

@@ -41,10 +41,11 @@ core-code/
 │   ├── identifiability.py    # spectral_similarity: cosine/Bhattacharyya/overlap measures
 │   ├── absorption.py         # Chromophore, Beer-Lambert, Kubelka-Munk, recovery, SVD error
 │   ├── noise.py              # pluggable measurement-noise models (NoiseModel protocol)
-│   └── layered.py            # depth-layered samples; surface-weighting bias
-├── demos/                    # runnable scripts; each saves a figure into exports/
+│   ├── layered.py            # depth-layered samples; surface-weighting bias
+│   └── multimodal.py         # Sensor fusion: n chromophores, partial/overlapping sensitivity
+├── demos/                    # 11 runnable scripts; each saves a figure into exports/
 ├── exports/                  # generated figures (gitignored)
-├── tests/                    # pytest suite (76 tests; pythonpath=["src"])
+├── tests/                    # pytest suite (99 tests; pythonpath=["src"])
 └── pyproject.toml            # metadata, dev deps, ruff & pytest config
 ```
 
@@ -78,12 +79,21 @@ lineshapes → chromophore spectra → absorbance → observable (+noise) → re
    for s≳1, and CRB ≡ the SVD prediction in the linear absorbance case).
    `layered.depth_bias_under_noise` adds a two-layer sample to expose
    **systematic** (surface-weighting) bias the flat model can't.
-6. **Data fusion**: `fisher_information_combined`/`cramer_rao_bound_combined`/
-   `recover_concentrations_joint` fit several observables (or partial-spectrum
-   detectors, via a per-channel `"x"`) jointly. Information adds, so fusion
-   rescues a concentration no single channel sees -- but only for
-   *complementary* channels; redundant ones (absorbance + reflectance encode the
-   same `D c`) add nothing.
+6. **Data fusion** (same-spectra channels): `fisher_information_combined`/
+   `cramer_rao_bound_combined`/`recover_concentrations_joint` fit several
+   observables (or partial-spectrum detectors, via a per-channel `"x"`) jointly.
+   Information adds, so fusion rescues a concentration no single channel sees --
+   but only for *complementary* channels; redundant ones (absorbance +
+   reflectance encode the same `D c`) add nothing.
+7. **General sensor fusion** (`multimodal.py`): a `Sensor` carries its own design
+   matrix `D` (a **zero column = blind to that chromophore**), a link
+   (`"linear"` for Raman/absorbance, `"reflectance"` for DRS) and noise.
+   `fisher_total`/`cramer_rao_bound_total`/`recover_concentrations_sensors` fuse
+   arbitrary sensors over **n** chromophores. Identifiability is an *ensemble*
+   property (stacked `D` full column rank → `is_identifiable`); a species seen by
+   no sensor gets infinite CRB. Cross-information: a sensor blind to B can still
+   sharpen B by pinning A and breaking an A/B overlap in another sensor (Fisher
+   off-diagonal coupling).
 
 ## Key patterns
 
@@ -111,13 +121,10 @@ lineshapes → chromophore spectra → absorbance → observable (+noise) → re
 ## What still needs work
 
 - [ ] No `LICENSE` file (README says "no license specified").
-- [ ] Project is untracked — no git commits yet.
 - [ ] `transmittance` observable is wired through recovery but has no dedicated demo.
 - [ ] WLS auto-weights use a single reweighting step; full IRLS iteration is a
       possible refinement. WLS only approaches the Cramer-Rao bound for s≳1
       (mild inversion); at small s use NLS.
-- [x] Fisher/CRB validation demo — see `demos/svd_geometry_demo.py` (columns of
-      D as vectors + condition number + CRB efficiency of each estimator).
 - [ ] Depth model is two-layer / band-averaged `μₐ`; a continuous depth profile
       with wavelength-dependent penetration is a natural extension.
 - [ ] No SNR-vs-recovery sweep demo combining all three estimators on one axis
@@ -126,3 +133,5 @@ lineshapes → chromophore spectra → absorbance → observable (+noise) → re
 - Note: under reflectance the *linear* estimator has a tiny second-order
   (Jensen) bias floor (~4e-4) from the nonlinear inversion; use `nls` to remove
   it. This is ~1000x below the depth-mismatch floor in `error_floor_demo.py`.
+
+Tracked on git (branch `master`), pushed to private `github.com/XavierIsabel/unknown`.
