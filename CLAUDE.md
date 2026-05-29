@@ -43,9 +43,9 @@ core-code/
 │   ├── noise.py              # pluggable measurement-noise models (NoiseModel protocol)
 │   ├── layered.py            # depth-layered samples; surface-weighting bias
 │   └── multimodal.py         # Sensor fusion: n chromophores, partial/overlapping sensitivity
-├── demos/                    # 11 runnable scripts; each saves a figure into exports/
+├── demos/                    # 13 runnable scripts; each saves a figure into exports/
 ├── exports/                  # generated figures (gitignored)
-├── tests/                    # pytest suite (99 tests; pythonpath=["src"])
+├── tests/                    # pytest suite (107 tests; pythonpath=["src"])
 └── pyproject.toml            # metadata, dev deps, ruff & pytest config
 ```
 

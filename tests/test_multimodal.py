@@ -177,3 +177,63 @@ def test_different_band_geometry_is_genuinely_complementary():
     k_single = np.linalg.cond(fisher_total([confounded], c))
     k_pair = np.linalg.cond(fisher_total(pair, c))
     assert k_pair < k_single
+
+
+# ---- color vision: cones as overlapping one-number sensors -------------------
+
+
+def _cone_setup():
+    """Returns (lam, dlam, cones dict) for the cone model."""
+    lam = np.linspace(400, 700, 600)
+    dlam = lam[1] - lam[0]
+
+    def g(center, fwhm):
+        sig = fwhm / 2.3548
+        return np.exp(-0.5 * ((lam - center) / sig) ** 2)
+
+    return lam, dlam, {"S": g(445, 80), "M": g(540, 110), "L": g(565, 110)}, g
+
+
+def _cone_sensors(centers, cone_set=("S", "M", "L"), sigma=0.01):
+    lam, dlam, cones, g = _cone_setup()
+    cols = [g(c, 40) for c in centers]
+    d = np.array([[np.sum(cones[k] * col) * dlam for col in cols] for k in cone_set])
+    return [Sensor(k, d[i : i + 1, :], sigma, "linear") for i, k in enumerate(cone_set)], d
+
+
+def test_three_cones_identify_three_pigments_but_not_four():
+    # 3 scalar (integrating) sensors -> a 3-D projection -> n<=3 identifiable.
+    s3, d3 = _cone_sensors([460, 540, 620])
+    assert np.linalg.matrix_rank(d3) == 3
+    assert np.all(np.isfinite(cramer_rao_bound_total(s3, np.ones(3))))
+
+    s4, d4 = _cone_sensors([450, 520, 580, 640])
+    assert np.linalg.matrix_rank(d4) == 3          # rank capped at #cones
+    crb4 = cramer_rao_bound_total(s4, np.ones(4))
+    assert np.any(np.isinf(crb4))                  # metamerism: a direction is unconstrained
+
+
+def test_metamer_exists_for_four_pigments():
+    # Two different pigment mixes produce identical cone responses.
+    _, d4 = _cone_sensors([450, 520, 580, 640])
+    _, _, vt = np.linalg.svd(d4)
+    null = vt[-1]
+    c_a = np.ones(4)
+    c_b = c_a + 0.5 * null / np.abs(null).max()
+    assert np.abs(c_a - c_b).max() > 0.1           # genuinely different pigments
+    assert np.allclose(d4 @ c_a, d4 @ c_b, atol=1e-9)  # identical to the eye
+
+
+def test_red_green_overlap_is_worst_conditioned():
+    # Two pigments in the M/L overlap region are far harder than well-spread ones.
+    _, d_spread = _cone_sensors([460, 540, 620])
+    _, d_rg = _cone_sensors([460, 550, 570])
+    assert np.linalg.cond(d_rg) > 10 * np.linalg.cond(d_spread)
+
+
+def test_dichromat_loses_the_red_green_axis():
+    # Drop the L cone: red and green pigments become unidentifiable.
+    tri, _ = _cone_sensors([460, 540, 620], cone_set=("S", "M", "L"))
+    di, _ = _cone_sensors([460, 540, 620], cone_set=("S", "M"))
+    assert np.all(np.isfinite(cramer_rao_bound_total(tri, np.ones(3))))
+    assert np.any(np.isinf(cramer_rao_bound_total(di, np.ones(3))))
