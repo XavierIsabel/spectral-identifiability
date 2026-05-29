@@ -43,9 +43,9 @@ core-code/
 │   ├── noise.py              # pluggable measurement-noise models (NoiseModel protocol)
 │   ├── layered.py            # depth-layered samples; surface-weighting bias
 │   └── multimodal.py         # Sensor fusion: n chromophores, partial/overlapping sensitivity
-├── demos/                    # 16 runnable scripts; each saves a figure into exports/
+├── demos/                    # 17 runnable scripts; each saves a figure into exports/
 ├── exports/                  # generated figures (gitignored)
-├── tests/                    # pytest suite (123 tests; pythonpath=["src"])
+├── tests/                    # pytest suite (126 tests; pythonpath=["src"])
 └── pyproject.toml            # metadata, dev deps, ruff & pytest config
 ```
 
@@ -102,6 +102,9 @@ lineshapes → chromophore spectra → absorbance → observable (+noise) → re
    two chromophores, adding a mediator-only sensor gives
    `ΔVar(target) = ΔVar(mediator)·(F_AB/F_BB)²` to machine precision — the rescue
    flows entirely through the off-diagonal; zero overlap ⇒ zero rescue.
+   `mediation_decomposition_blocks` is the general-n form: for mediator/target
+   index *sets*, `ΔCov(T) = B·ΔCov(M)·Bᵀ` with `B = C_TM·C_MM⁻¹` (baseline
+   regression coupling, Schur/Woodbury) — exact, and reduces to the scalar at n=2.
 
 ## Key patterns
 

@@ -61,6 +61,7 @@ from unknown.multimodal import (
     fisher_total,
     is_identifiable,
     mediation_decomposition,
+    mediation_decomposition_blocks,
     recover_concentrations_sensors,
     sensitivity_matrix,
     sensor_forward,
@@ -139,5 +140,6 @@ __all__ = [
     "fisher_total",
     "cramer_rao_bound_total",
     "mediation_decomposition",
+    "mediation_decomposition_blocks",
     "recover_concentrations_sensors",
 ]

@@ -287,3 +287,77 @@ def test_no_coupling_means_no_rescue():
     m = mediation_decomposition(base, add, np.array([1.0, 1.0]), target=1, mediator=0)
     assert abs(m["coupling"]) < 1e-3          # no spectral overlap -> no coupling
     assert abs(m["dvar_target"]) < 1e-6 * abs(m["dvar_mediator"]) + 1e-12  # B not rescued
+
+
+# ---- general-n mediation (block Schur complement) ---------------------------
+
+
+def _mb_setup():
+    w = np.linspace(400, 700, 500)
+    wr = np.linspace(800, 2000, 500)
+
+    def col(ctr, sh="gaussian", fw=25):
+        return [{"center": ctr, "shape": sh, "fwhm": fw, "amplitude": 1.0}]
+
+    drs = Sensor("drs", build_design(w, [col(520), col(545), col(560), col(585)]),
+                 0.02, "reflectance", 1.0)
+    ram = Sensor("ram", build_design(wr, [col(1100, "lorentzian", 15),
+                                          col(1300, "lorentzian", 15), None, None]),
+                 0.02, "linear")
+    return drs, ram
+
+
+def test_block_mediation_identity_exact_n4():
+    # Delta Cov(T) == B Delta Cov(M) B^T to machine precision, for the FULL block.
+    from unknown.multimodal import mediation_decomposition_blocks
+
+    drs, ram = _mb_setup()
+    m = mediation_decomposition_blocks([drs], [ram], np.ones(4), mediators=[0, 1], targets=[2, 3])
+    assert m["rel_error"] < 1e-9
+    assert np.allclose(m["delta_cov_targets"], m["predicted_delta_cov_targets"], atol=1e-12)
+    # Both targets are genuinely rescued though the Raman never sees them.
+    assert np.all(m["crb_targets_after"] < m["crb_targets_before"])
+
+
+def test_block_reduces_to_scalar_at_n2():
+    # len(M)==len(T)==1 must reproduce mediation_decomposition exactly.
+    from unknown.multimodal import (
+        build_design,
+        mediation_decomposition,
+        mediation_decomposition_blocks,
+    )
+
+    wd = np.linspace(400, 700, 400)
+    wr = np.linspace(800, 2000, 400)
+    drs = Sensor("drs", build_design(wd, [
+        [{"center": 540, "shape": "gaussian", "fwhm": 25, "amplitude": 1.0}],
+        [{"center": 560, "shape": "gaussian", "fwhm": 25, "amplitude": 1.0}]]), 0.02, "reflectance", 1.0)
+    ram = Sensor("ram", build_design(wr, [
+        [{"center": 1200, "shape": "lorentzian", "fwhm": 15, "amplitude": 1.0}], None]), 0.02, "linear")
+    c = np.array([1.0, 1.0])
+    scal = mediation_decomposition([drs], [ram], c, target=1, mediator=0)
+    blk = mediation_decomposition_blocks([drs], [ram], c, mediators=[0], targets=[1])
+    assert np.isclose(scal["dvar_target"], blk["delta_cov_targets"][0, 0], rtol=1e-9)
+    # scalar coupling rho == the single entry of B (up to the C vs F sign convention).
+    assert np.isclose(abs(scal["coupling"]), abs(blk["B"][0, 0]), rtol=1e-6)
+
+
+def test_block_no_coupling_no_rescue():
+    # Targets spectrally separated from mediators -> B ~ 0 -> no rescue.
+    from unknown.multimodal import build_design, mediation_decomposition_blocks
+
+    w = np.linspace(400, 700, 500)
+    wr = np.linspace(800, 2000, 500)
+
+    def col(ctr, fw=18):
+        return [{"center": ctr, "shape": "gaussian", "fwhm": fw, "amplitude": 1.0}]
+
+    drs = Sensor("drs", build_design(w, [col(430), col(470), col(630), col(670)]),
+                 0.02, "reflectance", 1.0)
+    ram = Sensor("ram", build_design(wr, [
+        [{"center": 1100, "shape": "lorentzian", "fwhm": 15, "amplitude": 1.0}],
+        [{"center": 1300, "shape": "lorentzian", "fwhm": 15, "amplitude": 1.0}], None, None]),
+        0.02, "linear")
+    m = mediation_decomposition_blocks([drs], [ram], np.ones(4), mediators=[0, 1], targets=[2, 3])
+    assert np.linalg.norm(m["B"]) < 0.05
+    assert np.max(np.abs(np.diag(m["delta_cov_targets"]))) < 1e-6

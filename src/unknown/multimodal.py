@@ -49,6 +49,7 @@ __all__ = [
     "fisher_total",
     "cramer_rao_bound_total",
     "mediation_decomposition",
+    "mediation_decomposition_blocks",
     "recover_concentrations_sensors",
 ]
 
@@ -250,6 +251,82 @@ def mediation_decomposition(
         "ratio": float(dvar_t / predicted_dvar_t) if predicted_dvar_t != 0 else float("nan"),
         "crb_target_before": float(np.sqrt(cov0[target, target])),
         "crb_target_after": float(np.sqrt(cov1[target, target])),
+    }
+
+
+def mediation_decomposition_blocks(
+    baseline: list[Sensor],
+    added: list[Sensor],
+    c: ArrayLike,
+    mediators: list[int],
+    targets: list[int] | None = None,
+) -> dict:
+    """General-n mediation: how a mediator-only sensor's information reaches targets.
+
+    Generalizes :func:`mediation_decomposition` from a single target/mediator to
+    arbitrary index *sets*. When ``added`` injects Fisher information only into the
+    ``mediators`` block (their non-mediator columns are zero), the covariance drop
+    on the ``targets`` block is given **exactly** by the block identity
+
+        Delta Cov(targets) = B @ Delta Cov(mediators) @ B^T,
+
+    with the *baseline* regression-coupling matrix ``B = C_TM @ C_MM^-1`` (``C`` =
+    ``F^-1`` of the baseline; ``C_TM`` the target-mediator cross-block). ``B`` is
+    the matrix of regression coefficients of the target errors on the mediator
+    errors and depends only on the baseline -- not on the added sensor. Derivation
+    is the Woodbury/Schur-complement identity for a low-rank update confined to the
+    mediator block. At ``len(mediators)==len(targets)==1`` this reduces to the
+    scalar ``Delta Var = (F_mt/F_mm)^2 Delta Var`` of
+    :func:`mediation_decomposition`.
+
+    If ``C_TM = 0`` (targets baseline-uncorrelated with mediators) then ``B = 0``
+    and there is no rescue, however much the mediators are pinned.
+
+    Parameters
+    ----------
+    mediators, targets : list[int]
+        Index sets. ``targets`` defaults to *all non-mediator* species.
+
+    Returns a dict with the baseline/updated covariances restricted to the target
+    block (``cov_targets_before``/``after``), the realized ``delta_cov_targets``,
+    the ``predicted_delta_cov_targets`` from the identity, the coupling matrix
+    ``B``, the max abs discrepancy ``max_abs_error``, the relative discrepancy
+    ``rel_error``, and per-target CRB vectors ``crb_targets_before``/``after``.
+    """
+    c = np.asarray(c, dtype=np.float64)
+    n = len(c)
+    mediators = list(mediators)
+    if targets is None:
+        targets = [i for i in range(n) if i not in mediators]
+    targets = list(targets)
+
+    f0 = fisher_total(baseline, c)
+    f1 = fisher_total(baseline + added, c)
+    cov0 = np.linalg.inv(f0)
+    cov1 = np.linalg.inv(f1)
+
+    c_tm = cov0[np.ix_(targets, mediators)]
+    c_mm = cov0[np.ix_(mediators, mediators)]
+    b = c_tm @ np.linalg.inv(c_mm)
+
+    dcov_mm = c_mm - cov1[np.ix_(mediators, mediators)]
+    dcov_tt_actual = cov0[np.ix_(targets, targets)] - cov1[np.ix_(targets, targets)]
+    dcov_tt_pred = b @ dcov_mm @ b.T
+
+    scale = float(np.max(np.abs(dcov_tt_actual)))
+    max_abs = float(np.max(np.abs(dcov_tt_actual - dcov_tt_pred)))
+    return {
+        "mediators": mediators,
+        "targets": targets,
+        "B": b,
+        "cov_targets_before": cov0[np.ix_(targets, targets)],
+        "cov_targets_after": cov1[np.ix_(targets, targets)],
+        "delta_cov_targets": dcov_tt_actual,
+        "predicted_delta_cov_targets": dcov_tt_pred,
+        "max_abs_error": max_abs,
+        "rel_error": max_abs / scale if scale > 0 else 0.0,
+        "crb_targets_before": np.sqrt(np.diag(cov0[np.ix_(targets, targets)])),
+        "crb_targets_after": np.sqrt(np.diag(cov1[np.ix_(targets, targets)])),
     }
 
 
