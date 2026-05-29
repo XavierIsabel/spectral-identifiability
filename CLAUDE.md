@@ -73,8 +73,11 @@ lineshapes → chromophore spectra → absorbance → observable (+noise) → re
 5. **Scoring**: `identifiability_under_noise` (Monte-Carlo RMSE/bias/corr vs
    ground truth), `predicted_parameter_std` + `validate_error_prediction` (SVD
    theory σ·√diag((DᵀD)⁻¹), validated against Monte-Carlo), `pair_identifiability`
-   (noise-free cosine geometry). `layered.depth_bias_under_noise` adds a two-layer
-   sample to expose **systematic** (surface-weighting) bias the flat model can't.
+   (noise-free cosine geometry), and `fisher_information`/`cramer_rao_bound`/
+   `validate_cramer_rao` (the optimal-estimator floor F = JᵀΣ⁻¹J; NLS attains it
+   for s≳1, and CRB ≡ the SVD prediction in the linear absorbance case).
+   `layered.depth_bias_under_noise` adds a two-layer sample to expose
+   **systematic** (surface-weighting) bias the flat model can't.
 
 ## Key patterns
 
@@ -105,7 +108,9 @@ lineshapes → chromophore spectra → absorbance → observable (+noise) → re
 - [ ] Project is untracked — no git commits yet.
 - [ ] `transmittance` observable is wired through recovery but has no dedicated demo.
 - [ ] WLS auto-weights use a single reweighting step; full IRLS iteration is a
-      possible refinement.
+      possible refinement. WLS only approaches the Cramer-Rao bound for s≳1
+      (mild inversion); at small s use NLS.
+- [ ] No demo yet for the Fisher/CRB validation (`validate_cramer_rao`).
 - [ ] Depth model is two-layer / band-averaged `μₐ`; a continuous depth profile
       with wavelength-dependent penetration is a natural extension.
 - [ ] No SNR-vs-recovery sweep demo combining all three estimators on one axis.

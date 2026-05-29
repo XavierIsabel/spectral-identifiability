@@ -46,6 +46,10 @@ __all__ = [
     "absorbance_from_transmittance",
     "recover_concentrations_wls",
     "recover_concentrations_nls",
+    "jacobian",
+    "fisher_information",
+    "cramer_rao_bound",
+    "validate_cramer_rao",
     "predicted_parameter_std",
     "validate_error_prediction",
     "recover_concentrations",
@@ -546,6 +550,147 @@ def validate_error_prediction(
         "ratio": empirical_rmse / predicted,
         "condition_number": float(s.max() / s.min()),
         "amplification": empirical_rmse / sigma,
+    }
+
+
+# --------------------------------------------------------------------------- #
+# Fisher information and the Cramer-Rao bound                                  #
+# --------------------------------------------------------------------------- #
+
+
+def jacobian(
+    x: ArrayLike,
+    chromophores: list[Chromophore],
+    concentrations: ArrayLike | None = None,
+    observable: str = "absorbance",
+    pathlength: float = 1.0,
+    scattering: float = 1.0,
+) -> NDArray[np.float64]:
+    """Jacobian ``J[k, i] = d(observable_k) / d(c_i)`` of the forward model.
+
+    The observable is ``g(a)`` with ``a = D @ c`` (``D`` = :func:`design_matrix`),
+    so by the chain rule ``J = diag(g'(a)) @ D``:
+
+    * absorbance    -- ``g = id``,            ``J = D`` (concentration-independent);
+    * reflectance   -- ``g = R(.)``,          ``J = (dR/dA) * D``;
+    * transmittance -- ``g = 10**(-a)``,      ``J = (-ln10 * 10**-a) * D``.
+
+    Evaluated at ``concentrations`` (defaults to the chromophores' stored values).
+    Shape ``(n_x, n_chromophores)``.
+    """
+    x = np.asarray(x, dtype=np.float64)
+    d = design_matrix(x, chromophores, pathlength)
+    if concentrations is None:
+        c = np.array([ch.concentration for ch in chromophores], dtype=np.float64)
+    else:
+        c = np.asarray(concentrations, dtype=np.float64)
+    a = d @ c
+    if observable == "absorbance":
+        gprime = np.ones_like(a)
+    elif observable == "reflectance":
+        gprime = _d_reflectance_d_absorbance(a, scattering)
+    elif observable == "transmittance":
+        gprime = -np.log(10.0) * np.power(10.0, -a)
+    else:
+        raise ValueError(f"unknown observable: {observable!r}")
+    return gprime[:, None] * d
+
+
+def fisher_information(
+    x: ArrayLike,
+    chromophores: list[Chromophore],
+    sigma: float,
+    concentrations: ArrayLike | None = None,
+    observable: str = "absorbance",
+    pathlength: float = 1.0,
+    scattering: float = 1.0,
+) -> NDArray[np.float64]:
+    """Fisher information matrix ``F = J^T Sigma^-1 J`` of the concentrations.
+
+    For Gaussian measurement noise of std ``sigma`` that is i.i.d. *in the
+    measurement (observable) space*, the noise covariance is ``Sigma = sigma^2 I``
+    and ``F = (1 / sigma^2) * J^T J`` with ``J`` from :func:`jacobian`. ``F`` has
+    shape ``(n_chromophores, n_chromophores)``; its inverse is the best
+    achievable estimate covariance (the Cramer-Rao bound).
+    """
+    j = jacobian(x, chromophores, concentrations, observable, pathlength, scattering)
+    return (j.T @ j) / sigma**2
+
+
+def cramer_rao_bound(
+    x: ArrayLike,
+    chromophores: list[Chromophore],
+    sigma: float,
+    concentrations: ArrayLike | None = None,
+    observable: str = "absorbance",
+    pathlength: float = 1.0,
+    scattering: float = 1.0,
+) -> NDArray[np.float64]:
+    """Cramer-Rao lower bound on the std of each recovered concentration.
+
+    ``CRB_i = sqrt( (F^-1)_ii )`` with ``F`` the :func:`fisher_information`. No
+    unbiased estimator can do better than this; the maximum-likelihood estimator
+    (here nonlinear least squares, :func:`recover_concentrations_nls`) attains it
+    asymptotically / in the small-noise limit.
+
+    For the ``"absorbance"`` observable ``J = D`` and this reduces *exactly* to
+    :func:`predicted_parameter_std` -- i.e. the SVD prediction already *was* the
+    Cramer-Rao bound for the linear case. For reflectance, ``F = J^T J / sigma^2``
+    with ``J = (dR/dA) D``, so ``F`` uses precisely the inverse-variance weights
+    of :func:`recover_concentrations_wls` -- which is why WLS approaches the bound.
+    """
+    f = fisher_information(
+        x, chromophores, sigma, concentrations, observable, pathlength, scattering
+    )
+    return np.sqrt(np.diag(np.linalg.inv(f)))
+
+
+def validate_cramer_rao(
+    x: ArrayLike,
+    chromophores: list[Chromophore],
+    sigma: float,
+    observable: str = "reflectance",
+    n_trials: int = 2000,
+    pathlength: float = 1.0,
+    scattering: float = 1.0,
+    seed: int | None = 0,
+) -> dict:
+    """Check that the NLS (maximum-likelihood) estimator attains the Cramer-Rao bound.
+
+    Adds Gaussian noise of std ``sigma`` in the measurement space, recovers with
+    nonlinear least squares ``n_trials`` times, and compares the empirical std to
+    :func:`cramer_rao_bound`. The ``efficiency`` (CRB / empirical std) should be
+    ~1 and never exceed 1 by more than sampling error -- an estimator beating the
+    bound would signal a bug or bias.
+
+    Returns ``crb``, ``empirical_std``, ``empirical_rmse``, ``efficiency``
+    (= crb / empirical_std), and the ``fisher`` matrix.
+    """
+    from unknown.noise import GaussianNoise
+
+    rep = identifiability_under_noise(
+        x,
+        chromophores,
+        GaussianNoise(sigma),
+        observable=observable,
+        n_trials=n_trials,
+        pathlength=pathlength,
+        scattering=scattering,
+        seed=seed,
+        method="nls",
+    )
+    crb = cramer_rao_bound(
+        x, chromophores, sigma, None, observable, pathlength, scattering
+    )
+    return {
+        "observable": observable,
+        "crb": crb,
+        "empirical_std": rep["std"],
+        "empirical_rmse": rep["rmse"],
+        "efficiency": crb / rep["std"],
+        "fisher": fisher_information(
+            x, chromophores, sigma, None, observable, pathlength, scattering
+        ),
     }
 
 

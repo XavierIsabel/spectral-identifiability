@@ -6,12 +6,16 @@ import numpy as np
 
 from unknown.absorption import (
     Chromophore,
+    cramer_rao_bound,
+    fisher_information,
     forward,
     identifiability_under_noise,
+    jacobian,
     predicted_parameter_std,
     recover_concentrations,
     recover_concentrations_nls,
     recover_concentrations_wls,
+    validate_cramer_rao,
     validate_error_prediction,
 )
 from unknown.noise import GaussianNoise
@@ -150,3 +154,51 @@ def test_empirical_matches_predicted_within_a_few_percent():
     for chs in (_pair(470, 630), _pair(540, 560)):
         v = validate_error_prediction(x, chs, sigma=0.01, n_trials=4000, seed=1)
         assert np.all(np.abs(v["ratio"] - 1.0) < 0.1)
+
+
+# ---- Fisher information / Cramer-Rao bound ----------------------------------
+
+
+def test_jacobian_absorbance_is_design_matrix():
+    # For absorbance the forward map is linear, so J == D, independent of c.
+    x = np.linspace(400, 700, 300)
+    chs = _pair(540, 560)
+    from unknown.absorption import design_matrix
+
+    assert np.allclose(jacobian(x, chs, observable="absorbance"), design_matrix(x, chs))
+
+
+def test_crb_equals_svd_prediction_for_absorbance():
+    # The Cramer-Rao bound must coincide with the SVD prediction in the linear case.
+    x = np.linspace(400, 700, 600)
+    for chs in (_pair(470, 630), _pair(540, 560)):
+        crb = cramer_rao_bound(x, chs, sigma=0.01, observable="absorbance")
+        svd = predicted_parameter_std(x, chs, sigma=0.01)
+        assert np.allclose(crb, svd)
+
+
+def test_fisher_is_symmetric_positive_definite():
+    x = np.linspace(400, 700, 300)
+    f = fisher_information(x, _pair(540, 560), sigma=0.01, observable="reflectance", scattering=1.0)
+    assert np.allclose(f, f.T)
+    assert np.all(np.linalg.eigvalsh(f) > 0)
+
+
+def test_nls_attains_cramer_rao_bound_reflectance():
+    # The MLE (nls) should reach the bound where the problem is well-posed (s>=1).
+    x = np.linspace(400, 700, 600)
+    v = validate_cramer_rao(x, _pair(540, 560), sigma=0.01, observable="reflectance",
+                            n_trials=4000, scattering=2.0, seed=3)
+    # efficiency = CRB / empirical_std; ~1, and cannot meaningfully exceed 1.
+    assert np.all(np.abs(v["efficiency"] - 1.0) < 0.1)
+
+
+def test_no_estimator_beats_the_bound():
+    # CRB is a floor: every estimator's empirical std must be >= CRB (within noise).
+    x = np.linspace(400, 700, 600)
+    chs = _pair(540, 560)
+    crb = cramer_rao_bound(x, chs, 0.01, observable="reflectance", scattering=2.0).mean()
+    for method in ("linear", "wls", "nls"):
+        r = identifiability_under_noise(x, chs, GaussianNoise(0.01), "reflectance",
+                                        2000, scattering=2.0, seed=3, method=method)
+        assert r["std"].mean() >= crb * 0.95
