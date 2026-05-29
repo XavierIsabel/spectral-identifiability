@@ -95,10 +95,6 @@ def main() -> None:
     # Contrast: redundant channels (full-spectrum absorbance + reflectance).
     x_full = np.linspace(400.0, 700.0, 600)
     s = 0.6
-    refl_clean = forward(x_full, species, "reflectance", scattering=s)
-    sig_refl = SIGMA * float(refl_clean.max() - refl_clean.min()) / (
-        float(forward(x_full, species, "absorbance").max()) or 1.0
-    )
     red_setups = {
         "abs only": [{"observable": "absorbance", "sigma": SIGMA, "x": x_full}],
         "refl only": [{"observable": "reflectance", "sigma": SIGMA, "x": x_full, "scattering": s}],

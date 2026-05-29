@@ -52,6 +52,17 @@ from unknown.layered import (
     surface_weight,
 )
 from unknown.lineshapes import add_peak, gaussian, lorentzian, pseudo_voigt, voigt
+from unknown.multimodal import (
+    Sensor,
+    build_design,
+    cramer_rao_bound_total,
+    fisher_total,
+    is_identifiable,
+    recover_concentrations_sensors,
+    sensitivity_matrix,
+    sensor_forward,
+    sensor_jacobian,
+)
 from unknown.noise import (
     BaselineDrift,
     CompositeNoise,
@@ -113,4 +124,14 @@ __all__ = [
     "surface_weight",
     "effective_concentrations",
     "depth_bias_under_noise",
+    # multimodal sensor fusion
+    "Sensor",
+    "build_design",
+    "sensitivity_matrix",
+    "is_identifiable",
+    "sensor_forward",
+    "sensor_jacobian",
+    "fisher_total",
+    "cramer_rao_bound_total",
+    "recover_concentrations_sensors",
 ]
