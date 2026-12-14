@@ -1,7 +1,8 @@
 """General multi-sensor fusion for n chromophores with partial sensitivity.
 
-The fusion in :mod:`spectral_identifiability.absorption` (``*_combined`` / ``*_joint``) assumes
-every channel sees the *same* chromophore spectra (one shared design matrix). Real
+The simple fusion (``*_combined`` / ``*_joint`` in :mod:`spectral_identifiability.error_bounds`
+and :mod:`spectral_identifiability.estimators`) assumes every channel sees the *same*
+chromophore spectra (one shared design matrix). Real
 instruments don't: a **Raman** probe sees a species through sharp, well-separated
 vibrational lines (intensity linear in concentration), a **DRS** (diffuse
 reflectance) probe sees it through broad, overlapping electronic bands (nonlinear
@@ -36,8 +37,14 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 from scipy.optimize import least_squares
 
-from spectral_identifiability.absorption import _d_reflectance_d_absorbance, reflectance, transmittance
-from spectral_identifiability.lineshapes import add_peak
+from spectral_identifiability.forward_model import (
+    OBSERVABLES,
+    Chromophore,
+    design_matrix,
+    observable_slope,
+    observe,
+)
+from spectral_identifiability.lineshapes import sum_of_peaks
 
 __all__ = [
     "Sensor",
@@ -51,7 +58,27 @@ __all__ = [
     "mediation_decomposition",
     "mediation_decomposition_blocks",
     "recover_concentrations_sensors",
+    "channels_as_sensors",
 ]
+
+# Which forward-model observable each sensor link applies to the linear signal.
+LINK_TO_OBSERVABLE = {
+    "linear": "absorbance",
+    "reflectance": "reflectance",
+    "transmittance": "transmittance",
+}
+
+# A design column with norm below this is treated as all-zero: the sensor is blind
+# to that chromophore.
+BLIND_COLUMN_TOL = 1e-12
+
+# Fisher eigenvalues below this fraction of the largest are treated as zero: the
+# data carry no information along that eigen-direction.
+NULL_EIGENVALUE_RTOL = 1e-10
+
+# A species whose squared loading on a null eigen-direction exceeds this is
+# unconstrained (infinite Cramer-Rao bound).
+NULL_LOADING_TOL = 1e-12
 
 
 @dataclass
@@ -83,9 +110,10 @@ class Sensor:
 
     @property
     def n_chromophores(self) -> int:
+        """Number of chromophores (columns of the design matrix)."""
         return self.design.shape[1]
 
-    def sees(self, tol: float = 1e-12) -> NDArray[np.bool_]:
+    def sees(self, tol: float = BLIND_COLUMN_TOL) -> NDArray[np.bool_]:
         """Boolean array: which chromophores this sensor responds to (nonzero column)."""
         return np.linalg.norm(self.design, axis=0) > tol
 
@@ -100,20 +128,10 @@ def build_design(
     chromophore ``i`` appears in this sensor, or ``None`` if the sensor is blind to
     it (-> zero column). Returns shape ``(len(grid), len(species_peaks))``.
     """
-    grid = np.asarray(grid, dtype=np.float64)
-    cols = []
-    for peaks in species_peaks:
-        col = np.zeros_like(grid)
-        if peaks:
-            for peak in peaks:
-                spec = dict(peak)
-                center = spec.pop("center")
-                col = add_peak(col, grid, center, **spec)
-        cols.append(col)
-    return np.stack(cols, axis=1)
+    return np.stack([sum_of_peaks(grid, peaks or []) for peaks in species_peaks], axis=1)
 
 
-def sensitivity_matrix(sensors: list[Sensor], tol: float = 1e-12) -> NDArray[np.bool_]:
+def sensitivity_matrix(sensors: list[Sensor], tol: float = BLIND_COLUMN_TOL) -> NDArray[np.bool_]:
     """Boolean ``(n_sensors, n_chromophores)``: which sensor sees which species."""
     return np.stack([s.sees(tol) for s in sensors])
 
@@ -125,30 +143,24 @@ def is_identifiable(sensors: list[Sensor], tol: float | None = None) -> bool:
     return bool(rank == stacked.shape[1])
 
 
+def _observable(sensor: Sensor) -> str:
+    """Forward-model observable matching the sensor's link function."""
+    if sensor.link not in LINK_TO_OBSERVABLE:
+        raise ValueError(f"unknown link: {sensor.link!r}")
+    return LINK_TO_OBSERVABLE[sensor.link]
+
+
 def sensor_forward(sensor: Sensor, c: ArrayLike) -> NDArray[np.float64]:
     """Clean observable this sensor produces for concentrations ``c``."""
-    a = sensor.design @ np.asarray(c, dtype=np.float64)
-    if sensor.link == "linear":
-        return a
-    if sensor.link == "reflectance":
-        return reflectance(a, sensor.scattering)
-    if sensor.link == "transmittance":
-        return transmittance(a)
-    raise ValueError(f"unknown link: {sensor.link!r}")
+    signal = sensor.design @ np.asarray(c, dtype=np.float64)
+    return observe(signal, _observable(sensor), sensor.scattering)
 
 
 def sensor_jacobian(sensor: Sensor, c: ArrayLike) -> NDArray[np.float64]:
     """Jacobian ``d(observable)/dc`` of one sensor at ``c`` (chain rule on the link)."""
-    a = sensor.design @ np.asarray(c, dtype=np.float64)
-    if sensor.link == "linear":
-        gprime = np.ones_like(a)
-    elif sensor.link == "reflectance":
-        gprime = _d_reflectance_d_absorbance(a, sensor.scattering)
-    elif sensor.link == "transmittance":
-        gprime = -np.log(10.0) * np.power(10.0, -a)
-    else:
-        raise ValueError(f"unknown link: {sensor.link!r}")
-    return gprime[:, None] * sensor.design
+    signal = sensor.design @ np.asarray(c, dtype=np.float64)
+    slope = observable_slope(signal, _observable(sensor), sensor.scattering)
+    return slope[:, None] * sensor.design
 
 
 def fisher_total(sensors: list[Sensor], c: ArrayLike) -> NDArray[np.float64]:
@@ -159,16 +171,15 @@ def fisher_total(sensors: list[Sensor], c: ArrayLike) -> NDArray[np.float64]:
     sensor can sharpen a species another sensor measures (cross-information).
     """
     c = np.asarray(c, dtype=np.float64)
-    n = len(c)
-    f = np.zeros((n, n), dtype=np.float64)
+    fisher = np.zeros((len(c), len(c)), dtype=np.float64)
     for sensor in sensors:
-        j = sensor_jacobian(sensor, c)
-        f += (j.T @ j) / sensor.sigma**2
-    return f
+        jac = sensor_jacobian(sensor, c)
+        fisher += (jac.T @ jac) / sensor.sigma**2
+    return fisher
 
 
 def cramer_rao_bound_total(
-    sensors: list[Sensor], c: ArrayLike, rtol: float = 1e-10
+    sensors: list[Sensor], c: ArrayLike, rtol: float = NULL_EIGENVALUE_RTOL
 ) -> NDArray[np.float64]:
     """Per-species Cramer-Rao std bound for a joint fit over all sensors.
 
@@ -178,19 +189,18 @@ def cramer_rao_bound_total(
     ``inf`` rather than a misleading finite value. A finite CRB therefore means
     "this concentration is determinable, and here is its best possible std".
     """
-    f = fisher_total(sensors, c)
-    n = f.shape[0]
-    eigvals, eigvecs = np.linalg.eigh(f)
-    max_eig = eigvals.max()
-    cov_diag = np.zeros(n, dtype=np.float64)
-    for k in range(n):
-        weight = eigvecs[:, k] ** 2
-        if eigvals[k] > rtol * max_eig:
-            cov_diag += weight / eigvals[k]
+    eigenvalues, eigenvectors = np.linalg.eigh(fisher_total(sensors, c))
+    informative = eigenvalues > rtol * eigenvalues.max()
+    variance = np.zeros(len(eigenvalues), dtype=np.float64)
+    # Var(c_i) = sum_k V[i, k]^2 / lambda_k over the informative directions.
+    for k in range(len(eigenvalues)):
+        loading = eigenvectors[:, k] ** 2
+        if informative[k]:
+            variance += loading / eigenvalues[k]
         else:
-            # Near-null direction: species with weight on it are unconstrained.
-            cov_diag = np.where(weight > 1e-12, np.inf, cov_diag)
-    return np.sqrt(cov_diag)
+            # Near-null direction: species loaded on it are unconstrained.
+            variance = np.where(loading > NULL_LOADING_TOL, np.inf, variance)
+    return np.sqrt(variance)
 
 
 def mediation_decomposition(
@@ -345,17 +355,43 @@ def recover_concentrations_sensors(
     """
     if len(observations) != len(sensors):
         raise ValueError("observations and sensors must have equal length")
-    n = sensors[0].n_chromophores
-    obs_arrays = [np.asarray(o, dtype=np.float64) for o in observations]
+    observed = [np.asarray(o, dtype=np.float64) for o in observations]
 
-    def residual(c: NDArray[np.float64]) -> NDArray[np.float64]:
-        parts = [
-            (sensor_forward(s, c) - o) / s.sigma
-            for s, o in zip(sensors, obs_arrays)
-        ]
-        return np.concatenate(parts)
+    def stacked_residual(c: NDArray[np.float64]) -> NDArray[np.float64]:
+        return np.concatenate(
+            [(sensor_forward(s, c) - o) / s.sigma for s, o in zip(sensors, observed)]
+        )
 
     if x0 is None:
-        x0 = np.ones(n, dtype=np.float64)
-    result = least_squares(residual, np.asarray(x0, dtype=np.float64), method="lm")
-    return result.x
+        x0 = np.ones(sensors[0].n_chromophores, dtype=np.float64)
+    return least_squares(stacked_residual, np.asarray(x0, dtype=np.float64), method="lm").x
+
+
+def channels_as_sensors(
+    x: ArrayLike,
+    chromophores: list[Chromophore],
+    channels: list[dict],
+    pathlength: float = 1.0,
+) -> list[Sensor]:
+    """Sensors that all see the same chromophores, one per channel dict.
+
+    Each channel is ``{"observable", "sigma", "scattering" (default 1.0),
+    "x" (default: the shared grid)}``. A sub-range ``x`` models a detector that
+    covers only part of the spectrum.
+    """
+    observable_to_link = {obs: link for link, obs in LINK_TO_OBSERVABLE.items()}
+    sensors = []
+    for channel in channels:
+        observable = channel["observable"]
+        if observable not in OBSERVABLES:
+            raise ValueError(f"unknown observable: {observable!r}")
+        sensors.append(
+            Sensor(
+                name=observable,
+                design=design_matrix(channel.get("x", x), chromophores, pathlength),
+                sigma=channel["sigma"],
+                link=observable_to_link[observable],
+                scattering=channel.get("scattering", 1.0),
+            )
+        )
+    return sensors

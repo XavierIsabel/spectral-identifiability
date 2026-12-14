@@ -40,7 +40,12 @@ __all__ = [
     "CompositeNoise",
     "as_rng",
     "corrupt",
+    "floored_variance",
 ]
+
+# Variances below this fraction of the largest one are raised to it, so that
+# inverse-variance weights stay finite where the signal (and shot noise) is ~0.
+VARIANCE_FLOOR_FRACTION = 1e-12
 
 
 @runtime_checkable
@@ -208,3 +213,15 @@ def corrupt(
         Seed for reproducibility, or an existing Generator to draw from.
     """
     return model.apply(np.asarray(y, dtype=np.float64), as_rng(seed))
+
+
+def floored_variance(variance: ArrayLike) -> NDArray[np.float64]:
+    """Per-point variance with near-zero entries raised to a small floor.
+
+    The floor is :data:`VARIANCE_FLOOR_FRACTION` of the largest variance (1.0 if
+    every variance is zero), so ``1 / variance`` is always finite.
+    """
+    variance = np.asarray(variance, dtype=np.float64)
+    largest = np.max(variance)
+    floor = largest * VARIANCE_FLOOR_FRACTION if largest > 0 else 1.0
+    return np.maximum(variance, floor)
