@@ -120,9 +120,7 @@ def pseudo_voigt(
     """
     if not 0.0 <= eta <= 1.0:
         raise ValueError("eta must be in [0, 1]")
-    g = gaussian(x, center, fwhm)  # unit-area components
-    lo = lorentzian(x, center, fwhm)
-    profile = eta * lo + (1.0 - eta) * g
+    profile = eta * lorentzian(x, center, fwhm) + (1.0 - eta) * gaussian(x, center, fwhm)
     if amplitude is None:
         return profile  # already unit area (convex combo of unit-area shapes)
     peak = eta * lorentzian(center, center, fwhm) + (1.0 - eta) * gaussian(center, center, fwhm)

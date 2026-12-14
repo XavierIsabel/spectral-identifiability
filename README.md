@@ -103,11 +103,15 @@ It was written in 2026 with AI coding agents (Claude Code). The tests check phys
 ```
 src/spectral_identifiability/
   lineshapes.py        Gaussian, Lorentzian, pseudo-Voigt and Voigt peaks
-  identifiability.py   similarity measures between two spectra
-  absorption.py        chromophores, Beer-Lambert, Kubelka-Munk, estimators, SVD and Cramér–Rao predictions
+  identifiability.py   similarity measures; how confounded two concentrations are
+  forward_model.py     chromophores, Beer-Lambert, Kubelka-Munk, design matrix, Jacobian
+  estimators.py        linear, weighted and nonlinear least-squares recovery
+  error_bounds.py      SVD error prediction, Fisher information, Cramér–Rao bounds
+  monte_carlo.py       noise experiments that check those predictions
   noise.py             noise models (Gaussian, proportional, Poisson, baseline drift)
   layered.py           two-layer samples and the bias of a flat model
   multimodal.py        fusion of several sensors over n chromophores
+  absorption.py        old import path, re-exports the names above
 demos/                 18 scripts, each writes a figure to exports/
 tests/                 pytest suite
 docs/figures/          the figures used in this README

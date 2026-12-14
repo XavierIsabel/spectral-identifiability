@@ -29,7 +29,7 @@ from pathlib import Path
 
 import numpy as np
 
-from spectral_identifiability.absorption import Chromophore
+from spectral_identifiability import Chromophore
 from spectral_identifiability.layered import depth_bias_under_noise
 from spectral_identifiability.noise import GaussianNoise
 

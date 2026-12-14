@@ -38,14 +38,18 @@ spectral-identifiability/
 ├── src/spectral_identifiability/              # importable library code (src-layout)
 │   ├── __init__.py           # top-level re-exports; `import spectral_identifiability` exposes everything
 │   ├── lineshapes.py         # Gaussian/Lorentzian/pseudo-Voigt/Voigt peak generators
-│   ├── identifiability.py    # spectral_similarity: cosine/Bhattacharyya/overlap measures
-│   ├── absorption.py         # Chromophore, Beer-Lambert, Kubelka-Munk, recovery, SVD error
+│   ├── identifiability.py    # spectral_similarity; pair_identifiability, condition_number
+│   ├── forward_model.py      # Chromophore, Beer-Lambert, Kubelka-Munk, design matrix, Jacobian
+│   ├── estimators.py         # recover_concentrations (linear/wls/nls/nwls), joint fit
+│   ├── error_bounds.py       # SVD prediction, Fisher information, Cramer-Rao bounds
+│   ├── monte_carlo.py        # identifiability_under_noise, validate_* checks
+│   ├── absorption.py         # backward-compatible re-exports of the old module
 │   ├── noise.py              # pluggable measurement-noise models (NoiseModel protocol)
 │   ├── layered.py            # depth-layered samples; surface-weighting bias
 │   └── multimodal.py         # Sensor fusion: n chromophores, partial/overlapping sensitivity
 ├── demos/                    # 18 runnable scripts; each saves a figure into exports/
 ├── exports/                  # generated figures (gitignored)
-├── tests/                    # pytest suite (126 tests; pythonpath=["src"])
+├── tests/                    # pytest suite (144 tests; pythonpath=["src"])
 └── pyproject.toml            # metadata, dev deps, ruff & pytest config
 ```
 
@@ -59,7 +63,7 @@ lineshapes → chromophore spectra → absorbance → observable (+noise) → re
 
 1. **`lineshapes`** builds peak shapes ε(λ). FWHM-parameterized; `amplitude=None`
    means unit-area, otherwise `amplitude` is the peak height.
-2. **`absorption.Chromophore`** bundles a concentration with a list of peak dicts
+2. **`forward_model.Chromophore`** bundles a concentration with a list of peak dicts
    (each forwarded to `lineshapes.add_peak`). Beer-Lambert gives total absorbance
    `A(λ) = Σ cᵢ·ℓ·εᵢ(λ)` — **linear** in concentration. `reflectance()` maps
    absorbance → diffuse reflectance via Kubelka-Munk (**nonlinear**, knob = the

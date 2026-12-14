@@ -28,7 +28,7 @@ from pathlib import Path
 
 import numpy as np
 
-from spectral_identifiability.absorption import Chromophore, forward, identifiability_under_noise
+from spectral_identifiability import Chromophore, forward, identifiability_under_noise
 from spectral_identifiability.noise import BaselineDrift, GaussianNoise, ProportionalNoise
 
 EXPORTS = Path(__file__).resolve().parent.parent / "exports"

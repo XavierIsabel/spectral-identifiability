@@ -125,8 +125,8 @@ class PoissonNoise:
         self, y: NDArray[np.float64], rng: np.random.Generator
     ) -> NDArray[np.float64]:
         y = np.asarray(y, dtype=np.float64)
-        lam = np.clip(y * self.scale, 0.0, None)
-        return rng.poisson(lam).astype(np.float64) / self.scale
+        expected_counts = np.clip(y * self.scale, 0.0, None)
+        return rng.poisson(expected_counts).astype(np.float64) / self.scale
 
     def variance(self, y: NDArray[np.float64]) -> NDArray[np.float64]:
         # Shot noise: var(counts) = counts = y*scale; rescaled by 1/scale^2 -> y/scale.
@@ -150,14 +150,13 @@ class BaselineDrift:
         self, y: NDArray[np.float64], rng: np.random.Generator
     ) -> NDArray[np.float64]:
         y = np.asarray(y, dtype=np.float64)
-        n = y.shape[-1]
-        t = np.linspace(-1.0, 1.0, n)
-        coeffs = rng.normal(0.0, 1.0, size=self.order + 1)
-        base = np.polyval(coeffs, t)
-        peak = float(np.max(np.abs(base)))
-        if peak > 0.0:
-            base = base / peak
-        return y + self.amplitude * base
+        position = np.linspace(-1.0, 1.0, y.shape[-1])  # grid rescaled to [-1, 1]
+        coefficients = rng.normal(0.0, 1.0, size=self.order + 1)
+        baseline = np.polyval(coefficients, position)
+        largest_excursion = float(np.max(np.abs(baseline)))
+        if largest_excursion > 0.0:
+            baseline = baseline / largest_excursion
+        return y + self.amplitude * baseline
 
     def variance(self, y: NDArray[np.float64]) -> NDArray[np.float64]:
         # Baseline drift is correlated across the grid -- a single low-order
