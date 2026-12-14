@@ -1,6 +1,16 @@
 # spectral-identifiability
 
-How well can you recover the amount of each light-absorbing substance in a mixture from its spectrum when their absorption peaks overlap?
+**When two molecules absorb light at almost the same colours, how well can you still tell how much of each is there?**
+
+![Overlap tilts the two spectra toward each other, and only the right estimator still reaches the theoretical limit](docs/figures/svd_geometry.png)
+
+A small research toolkit that answers this with two independent methods that must agree. Thousands of simulated noisy measurements on one side, the closed-form limit from the geometry of the problem (Cramér–Rao) on the other.
+
+- Overlap tilts two spectra from 90° to 66° apart, and plain unmixing then reaches only 54–59% of the limit.
+- The right estimator reaches 98–101% of it.
+- Two sensors that are each blind to one molecule can measure both when fitted together.
+
+126 tests check the physics, not just that the code runs.
 
 ## The question
 
