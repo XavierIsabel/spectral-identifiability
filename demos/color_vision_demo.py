@@ -32,7 +32,7 @@ from pathlib import Path
 
 import numpy as np
 
-from unknown.multimodal import Sensor, cramer_rao_bound_total
+from spectral_identifiability.multimodal import Sensor, cramer_rao_bound_total
 
 EXPORTS = Path(__file__).resolve().parent.parent / "exports"
 LAM = np.linspace(400.0, 700.0, 600)

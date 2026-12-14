@@ -4,14 +4,14 @@ from __future__ import annotations
 
 import numpy as np
 
-from unknown.absorption import Chromophore
-from unknown.layered import (
+from spectral_identifiability.absorption import Chromophore
+from spectral_identifiability.layered import (
     depth_bias_under_noise,
     effective_concentrations,
     sampling_depth,
     surface_weight,
 )
-from unknown.noise import GaussianNoise
+from spectral_identifiability.noise import GaussianNoise
 
 
 def _species(ca=1.0, cb=1.0):
@@ -105,7 +105,7 @@ def test_inhomogeneous_error_has_a_floor_homogeneous_does_not():
     # while a homogeneous sample's RMSE keeps shrinking with the noise.
     import numpy as np
 
-    from unknown.noise import GaussianNoise
+    from spectral_identifiability.noise import GaussianNoise
 
     x = np.linspace(400, 700, 600)
     tiny = 1e-4

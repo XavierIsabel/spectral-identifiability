@@ -7,8 +7,8 @@ protocol) lets you drop noise onto *anything* on a grid -- a raw line shape, a
 molar absorptivity, a total absorbance, or a reflectance curve -- and swap one
 noise mechanism for another without touching the rest of the pipeline::
 
-    from unknown.lineshapes import gaussian
-    from unknown.noise import GaussianNoise, corrupt
+    from spectral_identifiability.lineshapes import gaussian
+    from spectral_identifiability.noise import GaussianNoise, corrupt
 
     y = gaussian(x, 550, 25, amplitude=1.0)
     noisy = corrupt(y, GaussianNoise(sigma=0.02), seed=0)

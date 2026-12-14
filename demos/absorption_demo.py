@@ -20,7 +20,7 @@ from pathlib import Path
 
 import numpy as np
 
-from unknown.absorption import (
+from spectral_identifiability.absorption import (
     Chromophore,
     pair_identifiability,
     reflectance,

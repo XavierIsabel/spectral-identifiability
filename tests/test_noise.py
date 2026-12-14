@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from unknown.noise import (
+from spectral_identifiability.noise import (
     BaselineDrift,
     CompositeNoise,
     GaussianNoise,

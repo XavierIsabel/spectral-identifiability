@@ -35,7 +35,7 @@ from pathlib import Path
 
 import numpy as np
 
-from unknown.multimodal import (
+from spectral_identifiability.multimodal import (
     Sensor,
     build_design,
     cramer_rao_bound_total,

@@ -1,6 +1,6 @@
 """Depth-layered samples: when heavy scattering makes reflectance see only the surface.
 
-The homogeneous model in :mod:`unknown.absorption` assumes one composition
+The homogeneous model in :mod:`spectral_identifiability.absorption` assumes one composition
 throughout the sample, and the noise study there generates *and* recovers with
 that same flat model -- so it can only ever report *random* error. Real diffuse
 reflectance is **surface-weighted**: the more a sample scatters, the shallower
@@ -39,7 +39,7 @@ from __future__ import annotations
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
-from unknown.absorption import (
+from spectral_identifiability.absorption import (
     Chromophore,
     forward,
     recover_concentrations,

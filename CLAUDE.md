@@ -1,4 +1,4 @@
-# unknown
+# spectral-identifiability
 
 ## What this is
 
@@ -9,7 +9,7 @@ recovered — and how does that change with the observable (absorbance vs diffus
 reflectance), measurement noise, the recovery estimator, and the sample's depth
 structure? The code lets you build synthetic spectra, forward-model them, recover
 concentrations, and measure the recovery error against ground truth via
-Monte-Carlo and closed-form (SVD) predictions. Research-grade, actively evolving.
+Monte-Carlo and closed-form (SVD) predictions. An exploration on synthetic data; not validated on real measurements.
 
 ## Tech stack
 
@@ -34,9 +34,9 @@ uv run ruff format src/ tests/ demos/            # format
 ## Project structure
 
 ```
-core-code/
-├── src/unknown/              # importable library code (src-layout)
-│   ├── __init__.py           # top-level re-exports; `import unknown` exposes everything
+spectral-identifiability/
+├── src/spectral_identifiability/              # importable library code (src-layout)
+│   ├── __init__.py           # top-level re-exports; `import spectral_identifiability` exposes everything
 │   ├── lineshapes.py         # Gaussian/Lorentzian/pseudo-Voigt/Voigt peak generators
 │   ├── identifiability.py    # spectral_similarity: cosine/Bhattacharyya/overlap measures
 │   ├── absorption.py         # Chromophore, Beer-Lambert, Kubelka-Munk, recovery, SVD error
@@ -108,10 +108,10 @@ lineshapes → chromophore spectra → absorbance → observable (+noise) → re
 
 ## Key patterns
 
-- **src-layout**: importable code only under `src/unknown/`; never put demos there.
+- **src-layout**: importable code only under `src/spectral_identifiability/`; never put demos there.
   Add runtime deps with `uv add <pkg>`, dev deps with `uv add --dev <pkg>`.
-- **Top-level re-exports**: add any new public name to `src/unknown/__init__.py`'s
-  imports *and* its `__all__` so `import unknown; unknown.X` works.
+- **Top-level re-exports**: add any new public name to `src/spectral_identifiability/__init__.py`'s
+  imports *and* its `__all__` so `import spectral_identifiability as si; si.X` works.
 - **Chromophore peaks are dicts**, e.g.
   `{"center": 540, "shape": "gaussian", "fwhm": 25, "amplitude": 1.0}` —
   `center` is popped, the rest is passed to `lineshapes.add_peak`.
@@ -131,7 +131,6 @@ lineshapes → chromophore spectra → absorbance → observable (+noise) → re
 
 ## What still needs work
 
-- [ ] No `LICENSE` file (README says "no license specified").
 - [ ] `transmittance` observable is wired through recovery but has no dedicated demo.
 - [ ] WLS auto-weights use a single reweighting step; full IRLS iteration is a
       possible refinement. WLS only approaches the Cramer-Rao bound for s≳1
@@ -145,4 +144,3 @@ lineshapes → chromophore spectra → absorbance → observable (+noise) → re
   (Jensen) bias floor (~4e-4) from the nonlinear inversion; use `nls` to remove
   it. This is ~1000x below the depth-mismatch floor in `error_floor_demo.py`.
 
-Tracked on git (branch `master`), pushed to private `github.com/XavierIsabel/unknown`.

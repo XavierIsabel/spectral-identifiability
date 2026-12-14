@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from unknown.absorption import (
+from spectral_identifiability.absorption import (
     Chromophore,
     absorbance_from_reflectance,
     design_matrix,
@@ -13,7 +13,7 @@ from unknown.absorption import (
     recover_concentrations,
     total_absorbance,
 )
-from unknown.noise import GaussianNoise
+from spectral_identifiability.noise import GaussianNoise
 
 
 def _pair(center_a, center_b, ca=1.0, cb=1.0):

@@ -5,8 +5,8 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from unknown.identifiability import Similarity, spectral_similarity
-from unknown.lineshapes import gaussian, lorentzian
+from spectral_identifiability.identifiability import Similarity, spectral_similarity
+from spectral_identifiability.lineshapes import gaussian, lorentzian
 
 
 @pytest.fixture

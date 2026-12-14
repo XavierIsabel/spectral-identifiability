@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from unknown.absorption import (
+from spectral_identifiability.absorption import (
     Chromophore,
     cramer_rao_bound,
     cramer_rao_bound_combined,
@@ -21,7 +21,7 @@ from unknown.absorption import (
     validate_cramer_rao,
     validate_error_prediction,
 )
-from unknown.noise import GaussianNoise
+from spectral_identifiability.noise import GaussianNoise
 
 
 def _pair(center_a, center_b, ca=1.0, cb=1.0):
@@ -65,7 +65,7 @@ def test_nls_beats_linear_on_noisy_reflectance():
     # so its recovery RMSE should be no worse (typically better) than linear.
     x = np.linspace(400, 700, 400)
     chs = _pair(540, 560)
-    from unknown.absorption import identifiability_under_noise
+    from spectral_identifiability.absorption import identifiability_under_noise
 
     noise = GaussianNoise(0.01)
     lin = identifiability_under_noise(x, chs, noise, "reflectance", 200, scattering=0.6, seed=0, method="linear")
@@ -166,7 +166,7 @@ def test_jacobian_absorbance_is_design_matrix():
     # For absorbance the forward map is linear, so J == D, independent of c.
     x = np.linspace(400, 700, 300)
     chs = _pair(540, 560)
-    from unknown.absorption import design_matrix
+    from spectral_identifiability.absorption import design_matrix
 
     assert np.allclose(jacobian(x, chs, observable="absorbance"), design_matrix(x, chs))
 
@@ -183,7 +183,7 @@ def test_crb_equals_svd_prediction_for_absorbance():
 def test_separated_columns_are_orthogonal_kappa_one():
     # The SVD-geometry claim made visual in svd_geometry_demo: well-separated
     # peaks give orthogonal design columns (90 deg) and condition number 1.
-    from unknown.absorption import condition_number, design_matrix
+    from spectral_identifiability.absorption import condition_number, design_matrix
 
     x = np.linspace(400, 700, 600)
     d = design_matrix(x, _pair(470, 630))
@@ -198,7 +198,7 @@ def test_separated_columns_are_orthogonal_kappa_one():
 
 def test_overlap_columns_not_orthogonal_kappa_above_one():
     x = np.linspace(400, 700, 600)
-    from unknown.absorption import design_matrix
+    from spectral_identifiability.absorption import design_matrix
 
     d = design_matrix(x, _pair(540, 560))
     a, b = d[:, 0], d[:, 1]
@@ -305,7 +305,7 @@ def test_joint_recovery_length_mismatch_raises():
 
 def test_nwls_equals_nls_for_homoscedastic_gaussian():
     # Uniform variance -> uniform weights -> NWLS coincides with NLS.
-    from unknown.absorption import recover_concentrations_nwls
+    from spectral_identifiability.absorption import recover_concentrations_nwls
 
     x = np.linspace(400, 700, 400)
     chs = _pair(540, 560, ca=0.7, cb=1.3)
@@ -316,8 +316,8 @@ def test_nwls_equals_nls_for_homoscedastic_gaussian():
 
 
 def test_nwls_noise_free_recovery():
-    from unknown.absorption import recover_concentrations_nwls
-    from unknown.noise import ProportionalNoise
+    from spectral_identifiability.absorption import recover_concentrations_nwls
+    from spectral_identifiability.noise import ProportionalNoise
 
     x = np.linspace(400, 700, 400)
     chs = _pair(540, 560, ca=0.6, cb=1.1)
@@ -329,7 +329,7 @@ def test_nwls_noise_free_recovery():
 def test_nwls_beats_nls_for_heteroscedastic_noise():
     # Proportional noise is heteroscedastic -> NWLS (inverse-variance) should
     # recover concentrations more accurately than unweighted NLS.
-    from unknown.noise import ProportionalNoise
+    from spectral_identifiability.noise import ProportionalNoise
 
     x = np.linspace(400, 700, 600)
     chs = _pair(540, 560)
@@ -340,8 +340,8 @@ def test_nwls_beats_nls_for_heteroscedastic_noise():
 
 
 def test_nwls_attains_the_heteroscedastic_cramer_rao_bound():
-    from unknown.absorption import cramer_rao_bound_noise
-    from unknown.noise import PoissonNoise
+    from spectral_identifiability.absorption import cramer_rao_bound_noise
+    from spectral_identifiability.noise import PoissonNoise
 
     x = np.linspace(400, 700, 600)
     chs = _pair(540, 560)
@@ -368,7 +368,7 @@ def test_reflectance_space_nwls_beats_absorbance_space_wls_heteroscedastic():
     # User's intuition: for reflectance with signal-dependent noise, weighting in
     # REFLECTANCE space (nwls, no inversion) beats weighting in ABSORBANCE space
     # (wls, which inverts R->A and amplifies/correlates the noise first).
-    from unknown.noise import ProportionalNoise
+    from spectral_identifiability.noise import ProportionalNoise
 
     x = np.linspace(400, 700, 600)
     chs = _pair(540, 560)
@@ -380,8 +380,8 @@ def test_reflectance_space_nwls_beats_absorbance_space_wls_heteroscedastic():
 
 
 def test_reflectance_space_nwls_attains_bound_under_heteroscedastic_noise():
-    from unknown.absorption import cramer_rao_bound_noise
-    from unknown.noise import ProportionalNoise
+    from spectral_identifiability.absorption import cramer_rao_bound_noise
+    from spectral_identifiability.noise import ProportionalNoise
 
     x = np.linspace(400, 700, 600)
     chs = _pair(540, 560)
@@ -397,8 +397,8 @@ def test_nwls_reflectance_space_beats_absorbance_space():
     # absorbance space. Reflectance space (no inversion) reaches the CRB; the
     # absorbance-space version is biased and less efficient because the R->A
     # inversion makes the propagated noise non-Gaussian.
-    from unknown.absorption import cramer_rao_bound_noise, recover_concentrations_nwls
-    from unknown.noise import GaussianNoise
+    from spectral_identifiability.absorption import cramer_rao_bound_noise, recover_concentrations_nwls
+    from spectral_identifiability.noise import GaussianNoise
 
     x = np.linspace(400, 700, 600)
     chs = _pair(540, 560)
@@ -423,8 +423,8 @@ def test_nwls_reflectance_space_beats_absorbance_space():
 
 def test_nwls_spaces_agree_for_absorbance_observable():
     # For an absorbance measurement there is no inversion, so both spaces coincide.
-    from unknown.absorption import recover_concentrations_nwls
-    from unknown.noise import GaussianNoise
+    from spectral_identifiability.absorption import recover_concentrations_nwls
+    from spectral_identifiability.noise import GaussianNoise
 
     x = np.linspace(400, 700, 400)
     chs = _pair(540, 560, ca=0.7, cb=1.2)

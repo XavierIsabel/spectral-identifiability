@@ -1,6 +1,6 @@
 """General multi-sensor fusion for n chromophores with partial sensitivity.
 
-The fusion in :mod:`unknown.absorption` (``*_combined`` / ``*_joint``) assumes
+The fusion in :mod:`spectral_identifiability.absorption` (``*_combined`` / ``*_joint``) assumes
 every channel sees the *same* chromophore spectra (one shared design matrix). Real
 instruments don't: a **Raman** probe sees a species through sharp, well-separated
 vibrational lines (intensity linear in concentration), a **DRS** (diffuse
@@ -36,8 +36,8 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 from scipy.optimize import least_squares
 
-from unknown.absorption import _d_reflectance_d_absorbance, reflectance, transmittance
-from unknown.lineshapes import add_peak
+from spectral_identifiability.absorption import _d_reflectance_d_absorbance, reflectance, transmittance
+from spectral_identifiability.lineshapes import add_peak
 
 __all__ = [
     "Sensor",
@@ -96,7 +96,7 @@ def build_design(
     """Build a sensor design matrix from per-species peak lists.
 
     ``species_peaks[i]`` is a list of peak dicts (``{"center", "shape", ...}``,
-    same convention as :class:`unknown.absorption.Chromophore`) describing how
+    same convention as :class:`spectral_identifiability.absorption.Chromophore`) describing how
     chromophore ``i`` appears in this sensor, or ``None`` if the sensor is blind to
     it (-> zero column). Returns shape ``(len(grid), len(species_peaks))``.
     """

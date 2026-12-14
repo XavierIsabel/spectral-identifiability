@@ -28,8 +28,8 @@ from pathlib import Path
 
 import numpy as np
 
-from unknown.absorption import Chromophore, forward, identifiability_under_noise
-from unknown.noise import BaselineDrift, GaussianNoise, ProportionalNoise
+from spectral_identifiability.absorption import Chromophore, forward, identifiability_under_noise
+from spectral_identifiability.noise import BaselineDrift, GaussianNoise, ProportionalNoise
 
 EXPORTS = Path(__file__).resolve().parent.parent / "exports"
 SEED = 12345

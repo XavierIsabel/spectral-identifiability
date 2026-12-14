@@ -14,7 +14,7 @@ from pathlib import Path
 
 import numpy as np
 
-from unknown.lineshapes import add_peak
+from spectral_identifiability.lineshapes import add_peak
 
 EXPORTS = Path(__file__).resolve().parent.parent / "exports"
 
@@ -24,7 +24,7 @@ def build_demo_spectrum(
 ) -> np.ndarray:
     """Stack a handful of peaks onto a flat baseline to make a test spectrum.
 
-    Each peak exercises a different line-shape path in :mod:`unknown.lineshapes`.
+    Each peak exercises a different line-shape path in :mod:`spectral_identifiability.lineshapes`.
     Centers (nm) and widths are arbitrary but spread across the 600-900 nm grid.
     """
     y = np.zeros_like(x)

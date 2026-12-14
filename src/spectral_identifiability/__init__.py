@@ -1,4 +1,4 @@
-"""unknown -- spectral line shapes, absorption/reflectance, and identifiability.
+"""spectral_identifiability -- spectral line shapes, absorption/reflectance, and identifiability.
 
 A small toolkit for asking how *identifiable* chromophore concentrations are from
 a spectral measurement, and how that changes with peak overlap, observable
@@ -6,18 +6,18 @@ a spectral measurement, and how that changes with peak overlap, observable
 
 Submodules:
 
-* :mod:`unknown.lineshapes` -- Gaussian / Lorentzian / (pseudo-)Voigt peaks.
-* :mod:`unknown.identifiability` -- similarity measures between two spectra.
-* :mod:`unknown.absorption` -- chromophores, Beer-Lambert absorbance,
+* :mod:`spectral_identifiability.lineshapes` -- Gaussian / Lorentzian / (pseudo-)Voigt peaks.
+* :mod:`spectral_identifiability.identifiability` -- similarity measures between two spectra.
+* :mod:`spectral_identifiability.absorption` -- chromophores, Beer-Lambert absorbance,
   Kubelka-Munk reflectance, concentration recovery (linear & nonlinear), and
   SVD-based error prediction.
-* :mod:`unknown.noise` -- pluggable measurement-noise models.
-* :mod:`unknown.layered` -- depth-layered samples and surface-weighting bias.
+* :mod:`spectral_identifiability.noise` -- pluggable measurement-noise models.
+* :mod:`spectral_identifiability.layered` -- depth-layered samples and surface-weighting bias.
 """
 
 from __future__ import annotations
 
-from unknown.absorption import (
+from spectral_identifiability.absorption import (
     Chromophore,
     absorbance_from_reflectance,
     absorbance_from_transmittance,
@@ -46,15 +46,15 @@ from unknown.absorption import (
     transmittance,
     validate_error_prediction,
 )
-from unknown.identifiability import Similarity, spectral_similarity
-from unknown.layered import (
+from spectral_identifiability.identifiability import Similarity, spectral_similarity
+from spectral_identifiability.layered import (
     depth_bias_under_noise,
     effective_concentrations,
     sampling_depth,
     surface_weight,
 )
-from unknown.lineshapes import add_peak, gaussian, lorentzian, pseudo_voigt, voigt
-from unknown.multimodal import (
+from spectral_identifiability.lineshapes import add_peak, gaussian, lorentzian, pseudo_voigt, voigt
+from spectral_identifiability.multimodal import (
     Sensor,
     build_design,
     cramer_rao_bound_total,
@@ -67,7 +67,7 @@ from unknown.multimodal import (
     sensor_forward,
     sensor_jacobian,
 )
-from unknown.noise import (
+from spectral_identifiability.noise import (
     BaselineDrift,
     CompositeNoise,
     GaussianNoise,

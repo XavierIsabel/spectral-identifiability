@@ -15,8 +15,8 @@ from pathlib import Path
 
 import numpy as np
 
-from unknown.identifiability import spectral_similarity
-from unknown.lineshapes import gaussian, lorentzian
+from spectral_identifiability.identifiability import spectral_similarity
+from spectral_identifiability.lineshapes import gaussian, lorentzian
 
 CENTER = 750.0  # nm
 FWHM = 12.0  # nm

@@ -1,10 +1,10 @@
-"""Tests for general multi-sensor fusion (unknown.multimodal)."""
+"""Tests for general multi-sensor fusion (spectral_identifiability.multimodal)."""
 
 from __future__ import annotations
 
 import numpy as np
 
-from unknown.multimodal import (
+from spectral_identifiability.multimodal import (
     Sensor,
     build_design,
     cramer_rao_bound_total,
@@ -135,7 +135,7 @@ def test_n_chromophores_ensemble_identifiability():
 
 
 def _drs_band(center_a, center_b, amp_a=1.0, amp_b=1.0, fwhm=25.0, scattering=1.0):
-    from unknown.multimodal import Sensor
+    from spectral_identifiability.multimodal import Sensor
 
     w = np.linspace(400, 700, 400)
     d = build_design(w, [
@@ -246,7 +246,7 @@ def test_mediation_theorem_exact_for_two_chromophores():
     # THEOREM: adding a mediator(A)-only sensor improves the target(B) by exactly
     # dVar(B) = dVar(A) * (F_AB/F_BB)^2.  Exact to machine precision because the
     # 2x2 Fisher inverse is closed-form and the added sensor is purely A.
-    from unknown.multimodal import Sensor, build_design, mediation_decomposition
+    from spectral_identifiability.multimodal import Sensor, build_design, mediation_decomposition
 
     w_drs = np.linspace(400, 700, 400)
     w_ram = np.linspace(800, 2000, 400)
@@ -273,7 +273,7 @@ def test_mediation_theorem_exact_for_two_chromophores():
 def test_no_coupling_means_no_rescue():
     # If the two chromophores do NOT overlap in the DRS (orthogonal columns),
     # F_AB = 0, so pinning A cannot help B at all: dVar(B) = 0.
-    from unknown.multimodal import Sensor, build_design, mediation_decomposition
+    from spectral_identifiability.multimodal import Sensor, build_design, mediation_decomposition
 
     w_drs = np.linspace(400, 700, 400)
     w_ram = np.linspace(800, 2000, 400)
@@ -309,7 +309,7 @@ def _mb_setup():
 
 def test_block_mediation_identity_exact_n4():
     # Delta Cov(T) == B Delta Cov(M) B^T to machine precision, for the FULL block.
-    from unknown.multimodal import mediation_decomposition_blocks
+    from spectral_identifiability.multimodal import mediation_decomposition_blocks
 
     drs, ram = _mb_setup()
     m = mediation_decomposition_blocks([drs], [ram], np.ones(4), mediators=[0, 1], targets=[2, 3])
@@ -321,7 +321,7 @@ def test_block_mediation_identity_exact_n4():
 
 def test_block_reduces_to_scalar_at_n2():
     # len(M)==len(T)==1 must reproduce mediation_decomposition exactly.
-    from unknown.multimodal import (
+    from spectral_identifiability.multimodal import (
         build_design,
         mediation_decomposition,
         mediation_decomposition_blocks,
@@ -344,7 +344,7 @@ def test_block_reduces_to_scalar_at_n2():
 
 def test_block_no_coupling_no_rescue():
     # Targets spectrally separated from mediators -> B ~ 0 -> no rescue.
-    from unknown.multimodal import build_design, mediation_decomposition_blocks
+    from spectral_identifiability.multimodal import build_design, mediation_decomposition_blocks
 
     w = np.linspace(400, 700, 500)
     wr = np.linspace(800, 2000, 500)

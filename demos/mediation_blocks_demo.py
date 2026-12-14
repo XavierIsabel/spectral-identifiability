@@ -38,7 +38,7 @@ from pathlib import Path
 
 import numpy as np
 
-from unknown.multimodal import Sensor, build_design, mediation_decomposition_blocks
+from spectral_identifiability.multimodal import Sensor, build_design, mediation_decomposition_blocks
 
 EXPORTS = Path(__file__).resolve().parent.parent / "exports"
 WD = np.linspace(400.0, 700.0, 500)

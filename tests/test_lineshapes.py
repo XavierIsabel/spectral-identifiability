@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from unknown.lineshapes import add_peak, gaussian, lorentzian, pseudo_voigt, voigt
+from spectral_identifiability.lineshapes import add_peak, gaussian, lorentzian, pseudo_voigt, voigt
 
 
 @pytest.fixture

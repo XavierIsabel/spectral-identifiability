@@ -26,7 +26,7 @@ from pathlib import Path
 
 import numpy as np
 
-from unknown import (
+from spectral_identifiability import (
     Chromophore,
     validate_error_prediction,
 )

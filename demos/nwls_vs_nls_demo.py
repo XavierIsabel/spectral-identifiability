@@ -30,13 +30,13 @@ from pathlib import Path
 
 import numpy as np
 
-from unknown.absorption import (
+from spectral_identifiability.absorption import (
     Chromophore,
     cramer_rao_bound_noise,
     forward,
     recover_concentrations,
 )
-from unknown.noise import GaussianNoise, PoissonNoise, ProportionalNoise
+from spectral_identifiability.noise import GaussianNoise, PoissonNoise, ProportionalNoise
 
 EXPORTS = Path(__file__).resolve().parent.parent / "exports"
 X = np.linspace(400.0, 700.0, 600)

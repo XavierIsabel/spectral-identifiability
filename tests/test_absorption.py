@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from unknown.absorption import (
+from spectral_identifiability.absorption import (
     Chromophore,
     component_absorbances,
     condition_number,

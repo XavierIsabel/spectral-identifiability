@@ -34,13 +34,13 @@ from pathlib import Path
 
 import numpy as np
 
-from unknown.absorption import (
+from spectral_identifiability.absorption import (
     Chromophore,
     cramer_rao_bound,
     design_matrix,
     identifiability_under_noise,
 )
-from unknown.noise import GaussianNoise
+from spectral_identifiability.noise import GaussianNoise
 
 EXPORTS = Path(__file__).resolve().parent.parent / "exports"
 SIGMA = 0.01

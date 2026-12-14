@@ -1,7 +1,7 @@
 """Multi-chromophore absorption and its conversion to reflectance.
 
 Each chromophore carries a *concentration* and a *molar absorptivity* spectrum
-built from the line shapes in :mod:`unknown.lineshapes`. Total absorbance is the
+built from the line shapes in :mod:`spectral_identifiability.lineshapes`. Total absorbance is the
 concentration-weighted sum of those spectra (Beer-Lambert)::
 
     A(x) = sum_i  c_i * pathlength * eps_i(x)
@@ -14,7 +14,7 @@ grid, which can change how *identifiable* the individual concentrations are.
 That is the question this module is built to probe: does reflectance help tell
 two chromophore concentrations apart when their absorption peaks **overlap**, as
 opposed to when they are well **separated**? Identifiability is measured by
-reusing :func:`unknown.identifiability.spectral_similarity` on the per-
+reusing :func:`spectral_identifiability.identifiability.spectral_similarity` on the per-
 concentration sensitivity columns -- a cosine near 1 means the two species are
 confounded (hard to fit independently).
 """
@@ -28,8 +28,8 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 from scipy.optimize import least_squares
 
-from unknown.identifiability import Similarity, spectral_similarity
-from unknown.lineshapes import add_peak
+from spectral_identifiability.identifiability import Similarity, spectral_similarity
+from spectral_identifiability.lineshapes import add_peak
 
 __all__ = [
     "Chromophore",
@@ -67,7 +67,7 @@ class Chromophore:
     """An absorbing species: a concentration plus a peak-built spectrum.
 
     ``peaks`` is a list of keyword dicts passed straight to
-    :func:`unknown.lineshapes.add_peak`, e.g.::
+    :func:`spectral_identifiability.lineshapes.add_peak`, e.g.::
 
         Chromophore(
             name="oxy",
@@ -231,7 +231,7 @@ def pair_identifiability(
     """Identifiability of a *two*-chromophore mixture under one observable.
 
     Builds the two per-concentration sensitivity columns and compares them with
-    :func:`unknown.identifiability.spectral_similarity`. The columns are reduced
+    :func:`spectral_identifiability.identifiability.spectral_similarity`. The columns are reduced
     to magnitude first (reflectance/transmittance sensitivities are signed),
     which leaves the cosine/overlap measures unchanged while satisfying that
     function's positivity requirement.
@@ -512,7 +512,7 @@ def recover_concentrations_nwls(
 
     Minimizes ``sum_k w_k (forward(c)_k - observed_k)^2`` where the weights
     ``w_k = 1 / noise.variance(forward(c))_k`` are the inverse per-point variance
-    of the noise model (see :meth:`unknown.noise.NoiseModel.variance`). This is
+    of the noise model (see :meth:`spectral_identifiability.noise.NoiseModel.variance`). This is
     the maximum-likelihood estimator for *heteroscedastic* noise -- Poisson (shot)
     or proportional noise, where the spread differs across wavelength -- so it
     reaches the Cramer-Rao bound where plain :func:`recover_concentrations_nls`
@@ -540,7 +540,7 @@ def recover_concentrations_nwls(
         weighting cannot fully correct.
 
     Raises ``NotImplementedError`` if the noise model has no diagonal variance
-    (e.g. correlated :class:`unknown.noise.BaselineDrift`).
+    (e.g. correlated :class:`spectral_identifiability.noise.BaselineDrift`).
     """
     x = np.asarray(x, dtype=np.float64)
     observed = np.asarray(observed, dtype=np.float64)
@@ -684,7 +684,7 @@ def validate_error_prediction(
     their ``ratio`` (empirical / predicted, should be ~1), ``condition_number``,
     and ``amplification`` (= empirical_rmse / sigma).
     """
-    from unknown.noise import GaussianNoise
+    from spectral_identifiability.noise import GaussianNoise
 
     rep = identifiability_under_noise(
         x,
@@ -823,7 +823,7 @@ def validate_cramer_rao(
     Returns ``crb``, ``empirical_std``, ``empirical_rmse``, ``efficiency``
     (= crb / empirical_std), and the ``fisher`` matrix.
     """
-    from unknown.noise import GaussianNoise
+    from spectral_identifiability.noise import GaussianNoise
 
     rep = identifiability_under_noise(
         x,
@@ -977,7 +977,7 @@ def identifiability_under_noise(
     """Monte-Carlo: how badly does measurement noise corrupt recovered concentrations?
 
     Builds the clean observable from the chromophores' true concentrations,
-    adds noise (``noise.apply(y, rng)`` -- any :class:`unknown.noise.NoiseModel`)
+    adds noise (``noise.apply(y, rng)`` -- any :class:`spectral_identifiability.noise.NoiseModel`)
     in the *measurement* space, recovers the concentrations by
     :func:`recover_concentrations` (``method`` ``"linear"`` or ``"nls"``), and
     repeats ``n_trials`` times.
