@@ -27,6 +27,10 @@ complementary similarity measures:
 All measures are reported so you can see the agreement (or disagreement)
 between a signal-space view (cosine) and a distribution view
 (Bhattacharyya / overlap).
+
+The same cosine applied to the *sensitivity columns* of a chromophore mixture
+(:func:`pair_identifiability`) asks whether two concentrations can be fitted
+independently; :func:`condition_number` gives the matching linear-algebra view.
 """
 
 from __future__ import annotations
@@ -34,11 +38,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
-from numpy.typing import ArrayLike
+from numpy.typing import ArrayLike, NDArray
+
+from spectral_identifiability.forward_model import Chromophore, sensitivity_columns
 
 __all__ = [
     "Similarity",
     "spectral_similarity",
+    "condition_number",
+    "pair_identifiability",
 ]
 
 
@@ -139,3 +147,33 @@ def spectral_similarity(
         rms_difference=rms_difference,
         hellinger=hellinger,
     )
+
+
+def condition_number(columns: NDArray[np.float64]) -> float:
+    """Condition number of the sensitivity Gram matrix ``columns @ columns.T``.
+
+    Large values flag a near-degenerate fit: small changes in the observable map
+    to large, poorly determined changes in concentration.
+    """
+    return float(np.linalg.cond(columns @ columns.T))
+
+
+def pair_identifiability(
+    x: ArrayLike,
+    chromophores: list[Chromophore],
+    observable: str = "absorbance",
+    pathlength: float = 1.0,
+    scattering: float = 1.0,
+) -> tuple[Similarity, float]:
+    """Identifiability of a *two*-chromophore mixture under one observable.
+
+    Compares the two sensitivity columns with :func:`spectral_similarity`
+    (``.cosine`` near 1 means confounded) and returns it with the Gram
+    :func:`condition_number`. Reflectance and transmittance sensitivities are
+    negative, so the columns are compared in magnitude.
+    """
+    if len(chromophores) != 2:
+        raise ValueError("pair_identifiability expects exactly two chromophores")
+    columns = sensitivity_columns(x, chromophores, observable, pathlength, scattering)
+    similarity = spectral_similarity(np.abs(columns[0]), np.abs(columns[1]), x)
+    return similarity, condition_number(columns)

@@ -1,6 +1,6 @@
 """Depth-layered samples: when heavy scattering makes reflectance see only the surface.
 
-The homogeneous model in :mod:`spectral_identifiability.absorption` assumes one composition
+The homogeneous model in :mod:`spectral_identifiability.forward_model` assumes one composition
 throughout the sample, and the noise study there generates *and* recovers with
 that same flat model -- so it can only ever report *random* error. Real diffuse
 reflectance is **surface-weighted**: the more a sample scatters, the shallower
@@ -39,12 +39,16 @@ from __future__ import annotations
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
-from spectral_identifiability.absorption import (
+from spectral_identifiability.estimators import recover_with_design
+from spectral_identifiability.forward_model import (
     Chromophore,
+    design_matrix,
     forward,
-    recover_concentrations,
+    stored_concentrations,
     total_absorbance,
 )
+from spectral_identifiability.monte_carlo import noisy_estimates
+from spectral_identifiability.noise import NoiseModel
 
 __all__ = [
     "sampling_depth",
@@ -108,7 +112,7 @@ def depth_bias_under_noise(
     species: list[Chromophore],
     c_surface: ArrayLike,
     thickness: float,
-    noise,
+    noise: NoiseModel,
     observable: str = "reflectance",
     n_trials: int = 300,
     pathlength: float = 1.0,
@@ -130,32 +134,25 @@ def depth_bias_under_noise(
     ``surface_weight`` ``w``, the ``sampling_depth``, and ``c_eff``.
     """
     x = np.asarray(x, dtype=np.float64)
-    c_bulk = np.array([s.concentration for s in species], dtype=np.float64)
+    c_bulk = stored_concentrations(species)
     c_surface = np.asarray(c_surface, dtype=np.float64)
     if absorption_ref is None:
         absorption_ref = float(total_absorbance(x, species, pathlength).max())
 
     w = surface_weight(thickness, scattering, absorption_ref)
-    c_eff = w * c_surface + (1.0 - w) * c_bulk
+    c_eff = effective_concentrations(c_surface, c_bulk, thickness, scattering, absorption_ref)
 
-    # The depth-layered sample reflects like a homogeneous one with c_eff.
-    eff_species = [
-        Chromophore(s.name, float(ce), s.peaks) for s, ce in zip(species, c_eff)
-    ]
+    # The depth-layered sample reflects like a homogeneous one with c_eff, but is
+    # recovered with the homogeneous model of the bulk species.
+    eff_species = [Chromophore(s.name, float(ce), s.peaks) for s, ce in zip(species, c_eff)]
     clean = forward(x, eff_species, observable, pathlength, scattering)
+    design = design_matrix(x, species, pathlength)
 
-    rng = np.random.default_rng(seed)
-    estimates = np.empty((n_trials, len(species)), dtype=np.float64)
-    for k in range(n_trials):
-        noisy = noise.apply(clean, rng)
-        estimates[k] = recover_concentrations(
-            x, species, noisy, observable, pathlength, scattering
-        )
+    def estimate(noisy: NDArray[np.float64]) -> NDArray[np.float64]:
+        return recover_with_design(design, noisy, observable, scattering, "linear", None)
 
+    estimates = noisy_estimates(clean, noise, estimate, n_trials, len(species), seed)
     mean = estimates.mean(axis=0)
-    bias = mean - c_bulk  # systematic error vs the quantity of interest (bulk)
-    std = estimates.std(axis=0, ddof=1)
-    rmse = np.sqrt(np.mean((estimates - c_bulk) ** 2, axis=0))
     return {
         "scattering": scattering,
         "sampling_depth": sampling_depth(scattering, absorption_ref),
@@ -164,8 +161,8 @@ def depth_bias_under_noise(
         "c_surface": c_surface,
         "c_eff": c_eff,
         "recovered_mean": mean,
-        "bias": bias,
-        "std": std,
-        "rmse": rmse,
+        "bias": mean - c_bulk,  # systematic error vs the quantity of interest (bulk)
+        "std": estimates.std(axis=0, ddof=1),
+        "rmse": np.sqrt(np.mean((estimates - c_bulk) ** 2, axis=0)),
         "estimates": estimates,
     }

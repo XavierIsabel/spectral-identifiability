@@ -7,46 +7,58 @@ a spectral measurement, and how that changes with peak overlap, observable
 Submodules:
 
 * :mod:`spectral_identifiability.lineshapes` -- Gaussian / Lorentzian / (pseudo-)Voigt peaks.
-* :mod:`spectral_identifiability.identifiability` -- similarity measures between two spectra.
-* :mod:`spectral_identifiability.absorption` -- chromophores, Beer-Lambert absorbance,
-  Kubelka-Munk reflectance, concentration recovery (linear & nonlinear), and
-  SVD-based error prediction.
+* :mod:`spectral_identifiability.identifiability` -- similarity between two spectra, and
+  how confounded two concentrations are (sensitivity cosine, condition number).
+* :mod:`spectral_identifiability.forward_model` -- chromophores, Beer-Lambert absorbance,
+  Kubelka-Munk reflectance, design matrix and Jacobian.
+* :mod:`spectral_identifiability.estimators` -- linear, weighted and nonlinear
+  least-squares concentration recovery.
+* :mod:`spectral_identifiability.error_bounds` -- SVD error prediction, Fisher
+  information, Cramer-Rao bounds.
+* :mod:`spectral_identifiability.monte_carlo` -- noise experiments that test those bounds.
 * :mod:`spectral_identifiability.noise` -- pluggable measurement-noise models.
 * :mod:`spectral_identifiability.layered` -- depth-layered samples and surface-weighting bias.
+* :mod:`spectral_identifiability.multimodal` -- several sensors with partial sensitivity.
+
+(:mod:`spectral_identifiability.absorption` keeps the old import path working.)
 """
 
 from __future__ import annotations
 
-from spectral_identifiability.absorption import (
-    Chromophore,
-    absorbance_from_reflectance,
-    absorbance_from_transmittance,
-    component_absorbances,
-    condition_number,
+from spectral_identifiability.error_bounds import (
     cramer_rao_bound,
     cramer_rao_bound_combined,
-    design_matrix,
+    cramer_rao_bound_noise,
     fisher_information,
     fisher_information_combined,
-    forward,
-    identifiability_under_noise,
-    jacobian,
-    pair_identifiability,
     predicted_parameter_std,
-    cramer_rao_bound_noise,
+)
+from spectral_identifiability.estimators import (
     recover_concentrations,
     recover_concentrations_joint,
     recover_concentrations_nls,
     recover_concentrations_nwls,
     recover_concentrations_wls,
-    validate_cramer_rao,
+)
+from spectral_identifiability.forward_model import (
+    Chromophore,
+    absorbance_from_reflectance,
+    absorbance_from_transmittance,
+    component_absorbances,
+    design_matrix,
+    forward,
+    jacobian,
     reflectance,
     sensitivity_columns,
     total_absorbance,
     transmittance,
-    validate_error_prediction,
 )
-from spectral_identifiability.identifiability import Similarity, spectral_similarity
+from spectral_identifiability.identifiability import (
+    Similarity,
+    condition_number,
+    pair_identifiability,
+    spectral_similarity,
+)
 from spectral_identifiability.layered import (
     depth_bias_under_noise,
     effective_concentrations,
@@ -54,6 +66,11 @@ from spectral_identifiability.layered import (
     surface_weight,
 )
 from spectral_identifiability.lineshapes import add_peak, gaussian, lorentzian, pseudo_voigt, voigt
+from spectral_identifiability.monte_carlo import (
+    identifiability_under_noise,
+    validate_cramer_rao,
+    validate_error_prediction,
+)
 from spectral_identifiability.multimodal import (
     Sensor,
     build_design,
