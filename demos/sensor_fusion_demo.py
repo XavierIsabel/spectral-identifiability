@@ -163,8 +163,8 @@ def main() -> None:
     ax.set_xticklabels([lbl.replace(" ", "\n") for lbl in labels], fontsize=7, rotation=0)
     ax.set_ylabel("Cramer-Rao std bound (log)")
     ax.set_title(
-        "Raman blind to B still rescues B (4th bar):\n"
-        "pinning A breaks the A/B overlap in DRS"
+        "Raman blind to B still sharpens B slightly (4th bar, about 1%):\n"
+        "pinning A loosens the A/B overlap in DRS"
     )
     ax.legend(fontsize=8, loc="upper right")
 

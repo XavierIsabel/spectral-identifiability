@@ -10,12 +10,12 @@ noise of std ``sigma`` in absorbance space, the concentration-error covariance i
 condition number ``kappa = s_max / s_min`` of the design matrix:
 
 * well-separated peaks  -> columns near-orthogonal -> kappa ~ 1
-  -> 1% noise gives ~1% concentration error (amplification ~ 1.0);
+  -> noise is not amplified by the overlap;
 * overlapping peaks      -> columns aligned -> kappa large
   -> the same 1% noise is amplified.
 
-This demo (1) confirms the kappa ~ 1, amplification ~ 1.0 claim for separated
-peaks at sigma = 1%, and (2) checks SVD-predicted std against Monte-Carlo RMSE
+This demo (1) checks kappa ~ 1 for separated peaks at sigma = 1% (the absolute
+amplification also depends on peak area, here about 0.16), and (2) checks SVD-predicted std against Monte-Carlo RMSE
 across a sweep of noise levels for both regimes. A figure is saved to
 ``exports/error_prediction.png``.
 """
@@ -55,7 +55,7 @@ def main() -> None:
     }
 
     # ---- Claim check: 1% noise -> ~1.0x amplification for separated peaks ----
-    print("CLAIM: separated peaks, sigma = 1% -> kappa ~ 1, amplification ~ 1.0\n")
+    print("CHECK: separated peaks, sigma = 1% -> kappa ~ 1\n")
     print(f"{'regime':<12} {'sigma':>7} {'kappa':>8} {'amplif.':>9} {'emp/pred':>9}")
     print("-" * 48)
     for name, chromophores in regimes.items():
@@ -109,7 +109,7 @@ def main() -> None:
     ax_amp.set_xscale("log")
     ax_amp.set_xlabel("noise level sigma")
     ax_amp.set_ylabel("error amplification (RMSE / sigma)")
-    ax_amp.set_title("Separated ~ 1.0 (kappa ~ 1); overlapping amplifies")
+    ax_amp.set_title("Overlap amplifies the error more than separation")
     ax_amp.legend()
     ax_amp.grid(alpha=0.3, which="both")
 
