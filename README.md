@@ -1,83 +1,110 @@
-# unknown
+# spectral-identifiability
 
-A research toolkit for studying the **identifiability of chromophore
-concentrations** from spectral measurements. Given a mixture of light-absorbing
-species whose absorption peaks may overlap, it asks: how reliably can the
-individual concentrations be recovered, and how does that depend on the
-observable (absorbance vs diffuse reflectance), measurement noise, the choice of
-estimator, the sample's depth structure, and fusion of multiple sensors?
+How well can you recover the amount of each light-absorbing substance in a mixture from its spectrum when their absorption peaks overlap?
 
-It builds synthetic spectra from line shapes, forward-models them to an
-observable, adds pluggable noise, recovers concentrations (linear / weighted /
-nonlinear least squares), and scores the recovery error against ground truth via
-Monte-Carlo and closed-form (SVD / Fisher / Cramér–Rao) predictions. It also
-fuses heterogeneous sensors (e.g. Raman + diffuse reflectance) over n
-chromophores, including sensors that are blind to some species.
+## The question
 
-## Getting Started
+A sample holds several chromophores (molecules that absorb light, such as the two forms of hemoglobin). Each one leaves a peak in the measured spectrum, and the peak height scales with its concentration. When two peaks overlap, the spectrum can look almost the same for different mixes, so noise makes it hard to tell how much of each is there.
 
-### Prerequisites
+This toolkit measures that loss. It asks how the recovery error depends on what you measure, how noisy the measurement is, which estimator you use and how many sensors you combine. Every answer is checked two ways. A Monte-Carlo run simulates thousands of noisy measurements and recovers the concentrations. A closed-form prediction gives the error expected from the geometry of the problem. The two must agree.
 
-- Python 3.12
-- [uv](https://github.com/astral-sh/uv) (`curl -LsSf https://astral.sh/uv/install.sh | sh`)
+Three terms come up below.
 
-### Installation
+- **Absorbance** is the log of how much light a thin sample absorbs. It is linear in concentration (Beer-Lambert law).
+- **Diffuse reflectance** is the light that comes back from a scattering sample, such as tissue. It is a nonlinear function of concentration (Kubelka-Munk model), with a scattering coefficient `s`.
+- **Cramér–Rao bound (CRB)** is the smallest error any unbiased estimator can reach for a given measurement. Efficiency is the CRB divided by the actual error. An efficiency of 1 means the estimator is as good as it can be.
+
+## What it shows
+
+All results come from synthetic spectra. Two Gaussian peaks of the same width (25 nm FWHM) are either separated (470 and 630 nm) or overlapping (540 and 560 nm).
+
+**1. Overlap and the choice of observable both cost accuracy.**
+
+![Recovery error for absorbance and reflectance, and its dependence on scattering](docs/figures/noise_identifiability.png)
+
+With linear unmixing and noise at 3% of each signal's range (400 trials), overlap raises the error from 0.0049 to 0.0070 in absorbance and from 0.022 to 0.034 in reflectance. The two recovered concentrations also become anti-correlated (about −0.4 in absorbance), so noise trades one for the other. In reflectance the error grows as scattering drops, from 0.016 at `s = 10` to 0.063 at `s = 0.5`, and the inversion breaks down at `s = 0.3`.
+
+**2. The geometry predicts the error, and the right estimator reaches the bound.**
+
+![Column geometry of the design matrix and estimator efficiency against the Cramér–Rao bound](docs/figures/svd_geometry.png)
+
+Each chromophore's spectrum is a vector. Overlap tilts the two vectors from 90° to 66° apart, and the condition number rises from 1.00 to 1.55. In reflectance (`s = 0.6`, 1% noise, 3000 trials), plain unmixing after converting to absorbance reaches only 54–59% of the bound. Weighted unmixing and a nonlinear fit in reflectance space both reach 98–101%.
+
+**3. When noise depends on the signal, the fit must be weighted.**
+
+![Efficiency of unweighted and weighted nonlinear least squares for three noise types](docs/figures/nwls_vs_nls.png)
+
+For the overlapping pair in absorbance, the unweighted fit (NLS) reaches the bound under constant Gaussian noise (efficiency 1.00). Under noise proportional to the signal (8%) it drops to 0.49, and under Poisson noise to 0.91. Weighting each point by the inverse of its noise variance (NWLS) brings both back to 0.98–1.04.
+
+**4. Combining sensors helps only when they see different things.**
+
+![Cramér–Rao bound for two blind detectors alone and combined, and for redundant channels](docs/figures/multimodal_fusion.png)
+
+Two detectors each cover half the spectrum, so each is blind to one chromophore. Alone, the bound for the unseen one is about 10¹⁰, which means it cannot be measured. Fitted jointly, both concentrations reach 0.0033. Adding reflectance to absorbance over the same range changes the mean bound only from 0.00326 to 0.00315, because both encode the same information.
+
+## Start here
+
+The four demos above, in story order. Each prints a results table and writes a PNG to `exports/`.
 
 ```bash
-uv sync
+uv run python demos/noise_identifiability_demo.py   # 1. overlap and observable
+uv run python demos/svd_geometry_demo.py            # 2. geometry and the Cramér–Rao bound
+uv run python demos/nwls_vs_nls_demo.py             # 3. weighting for signal-dependent noise
+uv run python demos/multimodal_fusion_demo.py       # 4. combining sensors
 ```
 
-Installs all dependencies (numpy, scipy, matplotlib, plus dev tools) into a
-local `.venv/`.
+The other 14 demos cover line shapes, similarity measures, depth-layered samples, Raman plus reflectance fusion over n chromophores, and an exact formula for how a sensor blind to one chromophore still sharpens another through their overlap (`mediation_theorem_demo.py`, `schur_complement_demo.py`).
 
-### Development
+## Install and run
+
+Requires Python 3.12 and [uv](https://github.com/astral-sh/uv).
 
 ```bash
-uv run pytest                            # run the test suite (126 tests)
-uv run python demos/absorption_demo.py   # run a demo; writes a PNG to exports/
-uv run ruff check src/ tests/ demos/     # lint
-uv run ruff format src/ tests/ demos/    # format
+uv sync                                        # install dependencies into .venv/
+uv run pytest                                  # 126 tests
+uv run python demos/svd_geometry_demo.py       # run one demo
 ```
 
-Quick taste from the Python API:
+The same pipeline from Python.
 
 ```python
 import numpy as np
-import unknown
+import spectral_identifiability as si
 
 x = np.linspace(400, 700, 600)
-a = unknown.Chromophore("A", 1.0, [{"center": 540, "shape": "gaussian", "fwhm": 25, "amplitude": 1.0}])
-b = unknown.Chromophore("B", 1.0, [{"center": 560, "shape": "gaussian", "fwhm": 25, "amplitude": 1.0}])
+a = si.Chromophore("A", 1.0, [{"center": 540, "shape": "gaussian", "fwhm": 25, "amplitude": 1.0}])
+b = si.Chromophore("B", 1.0, [{"center": 560, "shape": "gaussian", "fwhm": 25, "amplitude": 1.0}])
 
-rep = unknown.identifiability_under_noise(
-    x, [a, b], unknown.GaussianNoise(0.01), observable="reflectance",
+rep = si.identifiability_under_noise(
+    x, [a, b], si.GaussianNoise(0.01), observable="reflectance",
     scattering=0.6, method="nls",
 )
 print(rep["rmse"], rep["corr"])
 ```
 
-## Project Structure
+## Scope
+
+This is an exploration on synthetic data. It has not been applied to or validated on real measurements. The forward models are textbook ones (Beer-Lambert, Kubelka-Munk, a two-layer depth model), and the chromophores are idealized peaks.
+
+It was written in 2026 with AI coding agents (Claude Code). The tests check physical relationships rather than only that the code runs. Examples are limits, monotonic trends, and Monte-Carlo errors that match the closed-form predictions within 10%.
+
+## Structure
 
 ```
-core-code/
-├── src/unknown/          # importable library (lineshapes, absorption, noise, layered, ...)
-├── demos/                # runnable example scripts; each saves a figure to exports/
-├── exports/              # generated figures (gitignored)
-├── tests/                # pytest suite
-└── pyproject.toml        # project config & dependencies
+src/spectral_identifiability/
+  lineshapes.py        Gaussian, Lorentzian, pseudo-Voigt and Voigt peaks
+  identifiability.py   similarity measures between two spectra
+  absorption.py        chromophores, Beer-Lambert, Kubelka-Munk, estimators, SVD and Cramér–Rao predictions
+  noise.py             noise models (Gaussian, proportional, Poisson, baseline drift)
+  layered.py           two-layer samples and the bias of a flat model
+  multimodal.py        fusion of several sensors over n chromophores
+demos/                 18 scripts, each writes a figure to exports/
+tests/                 pytest suite
+docs/figures/          the figures used in this README
 ```
 
-See [CLAUDE.md](CLAUDE.md) for the architecture, module-by-module breakdown, and
-conventions.
-
-## Contributing
-
-- Importable code lives under `src/unknown/` (src-layout). Add runtime deps with
-  `uv add <pkg>`, dev deps with `uv add --dev <pkg>`.
-- New public names must be re-exported from `src/unknown/__init__.py`.
-- Tests mirror modules (`tests/test_<module>.py`) and assert physics
-  relationships, not just that code runs. Run `uv run pytest` before submitting.
+See [CLAUDE.md](CLAUDE.md) for the architecture and conventions.
 
 ## License
 
-No license specified yet.
+MIT. See [LICENSE](LICENSE).
