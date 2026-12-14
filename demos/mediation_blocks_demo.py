@@ -79,7 +79,7 @@ def main() -> None:
                                               col(630, fwhm=18), col(670, fwhm=18)]),
                      0.02, "reflectance", 1.0)
     m_sep = mediation_decomposition_blocks([drs_sep], [ram], c, mediators, targets)
-    print(f"\nControl (targets spectrally separated from mediators):")
+    print("\nControl (targets spectrally separated from mediators):")
     print(f"  ||B|| = {np.linalg.norm(m_sep['B']):.2e}  -> Delta Var(T) "
           f"= {np.round(np.diag(m_sep['delta_cov_targets']), 8)} (no rescue)")
 
