@@ -23,6 +23,7 @@ because that is what spectroscopists read off a plot.
 from __future__ import annotations
 
 import math
+from typing import Any
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -34,14 +35,11 @@ __all__ = [
     "pseudo_voigt",
     "voigt",
     "add_peak",
+    "sum_of_peaks",
 ]
 
 # sqrt(8 ln 2): converts a Gaussian standard deviation sigma to its FWHM.
 _FWHM_PER_SIGMA: float = 2.0 * math.sqrt(2.0 * math.log(2.0))
-
-
-def _as_array(x: ArrayLike) -> NDArray[np.float64]:
-    return np.asarray(x, dtype=np.float64)
 
 
 def gaussian(
@@ -66,7 +64,7 @@ def gaussian(
     """
     if fwhm <= 0:
         raise ValueError("fwhm must be positive")
-    x = _as_array(x)
+    x = np.asarray(x, dtype=np.float64)
     sigma = fwhm / _FWHM_PER_SIGMA
     z = (x - center) / sigma
     if amplitude is None:
@@ -89,7 +87,7 @@ def lorentzian(
     """
     if fwhm <= 0:
         raise ValueError("fwhm must be positive")
-    x = _as_array(x)
+    x = np.asarray(x, dtype=np.float64)
     gamma = fwhm / 2.0
     denom = (x - center) ** 2 + gamma**2
     if amplitude is None:
@@ -159,7 +157,7 @@ def voigt(
         raise ValueError("widths must be non-negative")
     if fwhm_gauss == 0 and fwhm_lorentz == 0:
         raise ValueError("at least one width must be positive")
-    x = _as_array(x)
+    x = np.asarray(x, dtype=np.float64)
     sigma = fwhm_gauss / _FWHM_PER_SIGMA
     gamma = fwhm_lorentz / 2.0
 
@@ -167,18 +165,19 @@ def voigt(
     if sigma == 0:
         return lorentzian(x, center, fwhm_lorentz, amplitude)
 
-    def _profile(coord: NDArray[np.float64]) -> NDArray[np.float64]:
-        z = ((coord - center) + 1j * gamma) / (sigma * math.sqrt(2.0))
-        out = np.real(wofz(z)) / (sigma * math.sqrt(2.0 * math.pi))  # unit area
-        return out.astype(np.float64)
-
-    profile = _profile(x)
+    profile = _unit_area_voigt(x - center, sigma, gamma)
     if amplitude is None:
         return profile
-    # Peak value at the center, as a scalar (avoids indexing an array).
-    z0 = 1j * gamma / (sigma * math.sqrt(2.0))
-    peak = float(np.real(wofz(z0))) / (sigma * math.sqrt(2.0 * math.pi))
+    peak = float(_unit_area_voigt(np.float64(0.0), sigma, gamma))
     return amplitude * profile / peak
+
+
+def _unit_area_voigt(
+    offset: NDArray[np.float64], sigma: float, gamma: float
+) -> NDArray[np.float64]:
+    """Unit-area Voigt profile at ``offset`` from the center (Faddeeva function)."""
+    z = (offset + 1j * gamma) / (sigma * math.sqrt(2.0))
+    return (np.real(wofz(z)) / (sigma * math.sqrt(2.0 * math.pi))).astype(np.float64)
 
 
 def add_peak(
@@ -189,9 +188,9 @@ def add_peak(
     shape: str = "pseudo_voigt",
     **kwargs: float,
 ) -> NDArray[np.float64]:
-    """Add a peak in-place-style onto an existing spectrum and return it.
+    """Return ``spectrum`` plus one peak of the chosen line shape.
 
-    Convenience wrapper so you can stack several peaks on one grid::
+    Stack several peaks on one grid::
 
         x = np.linspace(400, 700, 3000)
         y = np.zeros_like(x)
@@ -219,3 +218,19 @@ def add_peak(
     if shape not in shapes:
         raise ValueError(f"unknown shape {shape!r}; choose from {sorted(shapes)}")
     return np.asarray(spectrum, dtype=np.float64) + shapes[shape](x, center, **kwargs)
+
+
+def sum_of_peaks(x: ArrayLike, peaks: list[dict[str, Any]]) -> NDArray[np.float64]:
+    """Spectrum made of several peaks, each a keyword dict for :func:`add_peak`.
+
+    Every dict carries a ``"center"`` plus the shape keywords, e.g.
+    ``{"center": 540, "shape": "gaussian", "fwhm": 25, "amplitude": 1.0}``.
+    An empty list gives an all-zero spectrum.
+    """
+    x = np.asarray(x, dtype=np.float64)
+    spectrum = np.zeros_like(x)
+    for peak in peaks:
+        shape_keywords = dict(peak)
+        center = shape_keywords.pop("center")
+        spectrum = add_peak(spectrum, x, center, **shape_keywords)
+    return spectrum

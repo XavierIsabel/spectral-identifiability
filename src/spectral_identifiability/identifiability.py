@@ -34,7 +34,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
-from numpy.typing import ArrayLike, NDArray
+from numpy.typing import ArrayLike
 
 __all__ = [
     "Similarity",
@@ -68,10 +68,6 @@ class Similarity:
             f"Hellinger distance  : {self.hellinger:.4f}  (0 = identical)\n"
             f"rms difference      : {self.rms_difference:.4f}  (peak-normalized)"
         )
-
-
-def _trapz(y: NDArray[np.float64], x: NDArray[np.float64]) -> float:
-    return float(np.trapezoid(y, x))
 
 
 def spectral_similarity(
@@ -109,33 +105,31 @@ def spectral_similarity(
             raise ValueError("x must have the same shape as the spectra")
 
     # --- signal-space view: cosine similarity & Pearson correlation ---
-    na = float(np.linalg.norm(a))
-    nb = float(np.linalg.norm(b))
-    if na == 0.0 or nb == 0.0:
+    norm_a = float(np.linalg.norm(a))
+    norm_b = float(np.linalg.norm(b))
+    if norm_a == 0.0 or norm_b == 0.0:
         raise ValueError("spectra must be non-zero")
-    cosine = float(a @ b) / (na * nb)
+    cosine = float(a @ b) / (norm_a * norm_b)
 
-    da = a - a.mean()
-    db = b - b.mean()
-    denom = float(np.linalg.norm(da) * np.linalg.norm(db))
-    pearson = float(da @ db) / denom if denom > 0 else 1.0
+    centered_a = a - a.mean()
+    centered_b = b - b.mean()
+    centered_norms = float(np.linalg.norm(centered_a) * np.linalg.norm(centered_b))
+    pearson = float(centered_a @ centered_b) / centered_norms if centered_norms > 0 else 1.0
 
     # --- distribution view: area-normalize, then Bhattacharyya / overlap ---
-    area_a = _trapz(a, grid)
-    area_b = _trapz(b, grid)
+    area_a = float(np.trapezoid(a, grid))
+    area_b = float(np.trapezoid(b, grid))
     if area_a <= 0 or area_b <= 0:
         raise ValueError("spectra must have positive area for distribution measures")
-    pa = a / area_a
-    pb = b / area_b
-    bhattacharyya = _trapz(np.sqrt(pa * pb), grid)
+    density_a = a / area_a
+    density_b = b / area_b
+    bhattacharyya = float(np.trapezoid(np.sqrt(density_a * density_b), grid))
     bhattacharyya = min(bhattacharyya, 1.0)  # clamp tiny numerical overshoot
-    overlap_area = _trapz(np.minimum(pa, pb), grid)
+    overlap_area = float(np.trapezoid(np.minimum(density_a, density_b), grid))
     hellinger = float(np.sqrt(max(0.0, 1.0 - bhattacharyya)))
 
     # --- plain visual gap: rms of peak-height-normalized shapes ---
-    pa_h = a / a.max()
-    pb_h = b / b.max()
-    rms_difference = float(np.sqrt(np.mean((pa_h - pb_h) ** 2)))
+    rms_difference = float(np.sqrt(np.mean((a / a.max() - b / b.max()) ** 2)))
 
     return Similarity(
         cosine=cosine,
