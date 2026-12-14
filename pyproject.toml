@@ -3,6 +3,7 @@ name = "spectral-identifiability"
 version = "0.1.0"
 description = "How well can overlapping chromophore concentrations be recovered from spectra? Theory, estimators and Monte-Carlo checks on synthetic data."
 readme = "README.md"
+license = "MIT"
 requires-python = ">=3.12"
 dependencies = [
     "matplotlib>=3.10.9",
