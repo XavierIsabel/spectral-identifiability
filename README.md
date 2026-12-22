@@ -1,10 +1,10 @@
-# spectral-identifiability
+# When colours overlap, how much can you still tell apart?
 
-**When two molecules absorb light at almost the same colours, how well can you still tell how much of each is there?**
+`spectral-identifiability`
 
 ![Overlap tilts the two spectra toward each other, and only the right estimator still reaches the theoretical limit](docs/figures/svd_geometry.png)
 
-A small research toolkit that answers this with two independent methods that must agree. Thousands of simulated noisy measurements on one side, the closed-form limit from the geometry of the problem (Cramér–Rao) on the other.
+Two molecules absorb light at almost the same colours. How well can you still tell how much of each is there? This small research toolkit answers with two independent methods that must agree. Thousands of simulated noisy measurements on one side, the closed-form limit from the geometry of the problem (Cramér–Rao) on the other.
 
 - Overlap tilts two spectra from 90° to 66° apart, and plain unmixing then reaches only 54–59% of the limit.
 - The right estimator reaches 98–101% of it.
